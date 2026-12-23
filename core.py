@@ -7,7 +7,7 @@ import i18n
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
 
 APP = "Window Widget"
-VERSION = "1.2.0"
+VERSION = "1.2.1"
 WIN = sys.platform == "win32"
 
 
@@ -456,6 +456,16 @@ if WIN:
         _u.GetClassNameW(h, b, 64)
         return h if b.value in ("WorkerW", "Progman") else None
 
+    _u.IsWindow.argtypes = _u.IsWindowVisible.argtypes = _u.IsIconic.argtypes = [wintypes.HWND]
+    _u.MonitorFromWindow.argtypes, _u.MonitorFromWindow.restype = [wintypes.HWND, wintypes.DWORD], wintypes.HMONITOR
+
+    def monitors():
+        return _u.GetSystemMetrics(80)
+
+    def on_screen(hwnd):
+        """False se Windows ha nascosto, ridotto a icona, distrutto o lasciato fuori da ogni monitor la finestra."""
+        return bool(_u.IsWindow(hwnd) and _u.IsWindowVisible(hwnd) and not _u.IsIconic(hwnd) and _u.MonitorFromWindow(hwnd, 0))
+
     def is_below(hwnd, other):
         """True se hwnd sta sotto other nell'ordine delle finestre."""
         h, n = _u.GetWindow(other, 2), 0
@@ -470,3 +480,5 @@ else:
     def foreground(): return None
     def desktop_foreground(): return None
     def is_below(hwnd, other): return False
+    def monitors(): return 1
+    def on_screen(hwnd): return True

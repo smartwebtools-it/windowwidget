@@ -296,8 +296,8 @@ class DesktopWidget(QWidget):
             self.sink()
         return super().event(e)
 
-    def place(self):
-        """Rimette il widget al suo posto; se quello schermo non c'e' piu', lo riporta in uno visibile."""
+    def spot(self):
+        """Il posto del widget; se quello schermo non c'e' piu', il punto piu' vicino in uno visibile."""
         x, y = self.conf["x"], self.conf["y"]
         r = QRect(x, y, self.width(), self.height())
         if not any(s.availableGeometry().intersected(r).width() >= 40 and s.availableGeometry().intersected(r).height() >= 40
@@ -305,7 +305,10 @@ class DesktopWidget(QWidget):
             a = QApplication.primaryScreen().availableGeometry()
             x = min(max(x, a.left()), a.right() - self.width())
             y = min(max(y, a.top()), a.bottom() - self.height())
-        self.move(x, y)
+        return QPoint(x, y)
+
+    def place(self):
+        self.move(self.spot())
 
     def keep_inside(self):
         """Diventando piu' grande potrebbe uscire dallo schermo: in quel caso rientra."""
@@ -1374,6 +1377,10 @@ class App:
         self.watch = QTimer(interval=250)
         self.watch.timeout.connect(self.keep_on_desktop)
         self.watch.start()
+        self.rebuilt = {}
+        self.guard_timer = QTimer(interval=3000)  # monitor scollegato, sospensione, avvio lento: i widget devono tornare da soli
+        self.guard_timer.timeout.connect(self.guard)
+        self.guard_timer.start()
         self.tray = QSystemTrayIcon(app_icon())
         self.tray.setToolTip(APP)
         self.menu = QMenu()
@@ -1391,7 +1398,7 @@ class App:
         self.main = Main(self)
         self.updater.begin()
         if show or not cfg.data["welcomed"]:
-            self.open()
+            self.show_main()
 
     def uninstall(self, sure=False):
         if not sure:
@@ -1478,6 +1485,11 @@ class App:
 
     # finestre
     def open(self):
+        for i in list(self.live):  # chi riapre il programma vuole rivedere i widget: si ricreano, qualunque cosa sia successa
+            self.respawn(i)
+        self.show_main()
+
+    def show_main(self):
         self.main.show()
         self.main.setWindowState(self.main.windowState() & ~Qt.WindowMinimized)
         self.main.raise_()
@@ -1505,7 +1517,8 @@ class App:
         for s in self.sources.values():
             s.want(False)
         self.tray.hide()
-        self.qt.quit()
+        self.main.hide()
+        self.qt.exit(0)  # quit() si annulla da solo se una finestra rifiuta di chiudersi, e quella principale lo fa sempre
 
     def hint(self):
         if not self.cfg.data["tray_hint"]:
@@ -1630,8 +1643,38 @@ class App:
             self.rebuild()
 
     def replace(self):
-        for w in self.live.values():
-            w.place()
+        self.rebuilt.clear()
+        self.guard()
+
+    def guard(self):
+        """Ricrea i widget che Windows ha fatto sparire e rimette al loro posto quelli spostati."""
+        if not core.monitors() or not QApplication.screens():
+            return  # nessun monitor: si aspetta che torni
+        for i, w in list(self.live.items()):
+            if w.drag or w.sliding:
+                continue
+            if w.isVisible() and core.on_screen(int(w.winId())):
+                if (w.pos() - w.spot()).manhattanLength() > 3:
+                    w.place()
+                continue
+            n, last = self.rebuilt.get(i, (0, 0))
+            if time.monotonic() - last < min(60, 3 * n):  # se non basta, si riprova sempre piu' di rado
+                continue
+            self.rebuilt[i] = (n + 1, time.monotonic())
+            self.respawn(i)
+
+    def respawn(self, i):
+        w, c = self.live.get(i), self.find(i)
+        if not w or not c or w.drag or w.sliding:
+            return
+        text = w.edit.text() if w.edit else ""
+        w.hide()
+        self.spawn(c)
+        n = self.live[i]
+        n.state.update(w.state)
+        if text:
+            n.edit.setText(text)
+        w.deleteLater()
 
     def refresh(self):
         for w in self.live.values():
@@ -1681,7 +1724,7 @@ def selftest(qt, out):
     cfg.data["autostart"] = False
     app = App(qt, cfg)
 
-    wrong = None
+    wrong = lost = None
 
     def step1():
         app.main.grab().save(f"{out}/1-benvenuto.png")
@@ -1784,6 +1827,33 @@ def selftest(qt, out):
         nonlocal wrong
         wrong = resize_all()
         log.append(f"cambio dimensione: errori={wrong}")
+        if WIN:  # si fanno sparire i widget in tre modi, come quando si stacca il monitor
+            import ctypes
+            from ctypes import wintypes
+            u = ctypes.windll.user32
+            for n, w in enumerate(app.live.values()):
+                h = wintypes.HWND(int(w.winId()))
+                if n % 3 == 2:
+                    u.SetWindowPos(h, None, -30000, -30000, 0, 0, 0x0001 | 0x0004 | 0x0010)
+                else:
+                    u.ShowWindow(h, (0, 6)[n % 3])
+        gone = sum(not core.on_screen(int(w.winId())) for w in app.live.values())
+        log.append(f"fatti sparire: {gone} su {len(app.live)}")
+        QTimer.singleShot(9000, lambda: step3b(gone))
+
+    def missing():
+        return [w.kind.id for w in app.live.values() if not core.on_screen(int(w.winId())) or (w.pos() - w.spot()).manhattanLength() > 3]
+
+    def step3b(gone):
+        nonlocal lost
+        lost = missing()
+        log.append(f"tornati da soli: mancano={lost}")
+        QApplication.primaryScreen().grabWindow(0).save(f"{out}/4-tornati.png")
+        old = {i: w for i, w in app.live.items()}
+        app.open()
+        if missing() or any(app.live[i] is w for i, w in old.items()) or (WIN and gone != len(app.live)):
+            lost = lost + ["riapertura"]
+        log.append(f"dopo la riapertura: problemi={lost}")
         app.updater.changed.connect(step4)
         app.updater.check()
         QTimer.singleShot(15000, step4)
@@ -1797,7 +1867,7 @@ def selftest(qt, out):
         if WIN:
             bad = [n for n, ok in (("app", len(app.all_apps()) > 5), ("icone", sum(v is not None for v in app.app_icons.values()) > 5),
                                    ("appunti", "Primo testo copiato" in clips and "password-segreta" not in clips),
-                                   ("dispositivi", not app.sources["devices"].error), ("meteo", app.weather.get(CITY)[0]), ("dimensioni", wrong == [])) if not ok]
+                                   ("dispositivi", not app.sources["devices"].error), ("meteo", app.weather.get(CITY)[0]), ("dimensioni", wrong == []), ("ritorno dei widget", lost == [])) if not ok]
         log.append(f"NON FUNZIONA: {bad}" if bad else "FINITO")
         with open(f"{out}/esito.txt", "w", encoding="utf-8") as f:
             f.write("\n".join(log) + "\n")
