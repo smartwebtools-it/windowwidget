@@ -1,0 +1,50 @@
+versione=1.2.1
+meteo s visibile=True
+meteo m visibile=True
+meteo l visibile=True
+orologio s visibile=True
+orologio l visibile=True
+calendario s visibile=True
+calendario m visibile=True
+calendario l visibile=True
+note m visibile=True
+note l visibile=True
+timer m visibile=True
+timer l visibile=True
+foto s visibile=True
+foto m visibile=True
+foto l visibile=True
+musica s visibile=True
+musica m visibile=True
+volume m visibile=True
+volume l visibile=True
+app s visibile=True
+app m visibile=True
+app l visibile=True
+appunti m visibile=True
+dispositivi m visibile=True
+dispositivi l visibile=True
+cpu  visibile=True
+cpuram  visibile=True
+rete  visibile=True
+dischi s visibile=True
+dischi m visibile=True
+batteria  visibile=True
+meteo=ok, ore 192, giorni 8, uv 0.0
+ricerca citta=Genova, Génova, Génova, Génova, Génova, Genova
+rete giu=7455 su=17771
+media: dati={'title': 'Brano di prova', 'artist': 'Smart Web Tools', 'cover': 9244, 'playing': True, 'next': False, 'prev': False, 'stop': True} errore=
+mixer: dati=[{'id': 'c:\\hostedtoolcache\\windows\\python\\3.12.10\\x64\\python.exe', 'exe': 'C:\\hostedtoolcache\\windows\\Python\\3.12.10\\x64\\python.exe', 'name': 'Python', 'vol': 1.0, 'mute': False}, {'id': 'pid0', 'exe': '', 'name': '', 'vol': 1.0, 'mute': False}] errore=
+disks: dati=[{'id': 'C:', 'name': 'Windows', 'total': 160939618304, 'free': 29410828288, 'used': 131528790016}, {'id': 'D:', 'name': 'Temporary Storage', 'total': 161059172352, 'free': 157779103744, 'used': 3280068608}] errore=
+devices: dati=[] errore=
+clips: dati=['https://smartwebtools.dev/software/', 'immagine (200, 200)', 'Primo testo copiato'] errore=
+app trovate=168 con icona=40 su 40: ['7-Zip File Manager', '7-Zip Help', 'Anaconda PowerShell Prompt', 'Anaconda Prompt', 'Application Stack Builder', 'Application Verifier (WOW)', 'Application Verifier (X64)', 'Azure Arc Setup', 'Azure Cosmos DB Emulator', 'Blend for Visual Studio', 'Calculator', 'Character Map']
+avvio di Calculator=True
+mostra desktop: alzati=31 su 31
+dopo i comandi: volume=[('Python', 0.37), ('Window Widget', 1.0), ('', 1.0)] in riproduzione=False
+cambio dimensione: errori=[]
+fatti sparire: 31 su 31
+tornati da soli: mancano=[]
+dopo la riapertura: problemi=[]
+aggiornamenti=latest 
+FINITO
