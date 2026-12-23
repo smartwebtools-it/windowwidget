@@ -2,9 +2,9 @@ name: Crea WindowWidget.exe
 on:
   workflow_dispatch:
 permissions:
-  contents: write
+  contents: read
 jobs:
-  exe:
+  crea:
     runs-on: windows-latest
     timeout-minutes: 25
     steps:
@@ -16,27 +16,100 @@ jobs:
       - run: python make_icon.py
       - name: Crea il programma
         run: pyinstaller --noconfirm --onefile --windowed --name WindowWidget --icon icon.ico --version-file version.txt main.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: programma
+          path: dist/WindowWidget.exe
+
+  prova:
+    needs: crea
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          name: programma
+          path: dist
+      - name: Scheda audio finta e brano di prova
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          git clone -q https://github.com/LABSN/sound-ci-helpers suono
+          git -C suono checkout -q 8d23f568d34e481a2ce2bc94445795476d29b53a
+          powershell -ExecutionPolicy Bypass -File suono/windows/setup_sound.ps1
+          pip install -q -r requirements.txt "winrt-Windows.Media.Core==4!10.0.28000.3231" "winrt-Windows.Media.Playback==4!10.0.28000.3231" "winrt-Windows.Media.MediaProperties==4!10.0.28000.3231" "winrt-Windows.Storage==4!10.0.28000.3231"
+          $env:QT_QPA_PLATFORM = 'offscreen'
+          python -c "from PySide6.QtGui import QGuiApplication; a=QGuiApplication([]); import main; main.logo(300).save('copertina.png')"
       - name: Prova il programma
         shell: pwsh
         run: |
+          $m = Start-Process python -ArgumentList 'test/player.py','copertina.png' -PassThru -RedirectStandardOutput player.txt -RedirectStandardError player-errori.txt -WindowStyle Hidden
+          Start-Sleep 8
           $p = Start-Process dist\WindowWidget.exe -ArgumentList '--selftest','prova' -PassThru
-          if (-not $p.WaitForExit(120000)) { $p.Kill(); Write-Host 'Troppo lento o bloccato'; exit 1 }
+          if (-not $p.WaitForExit(180000)) { $p.Kill(); Write-Host 'Troppo lento o bloccato'; exit 1 }
           Get-Content prova\esito.txt
+          Write-Host '--- lettore'; Get-Content player.txt -TotalCount 5; Get-Content player-errori.txt
           if (-not (Select-String -Path prova\esito.txt -Pattern '^FINITO' -Quiet)) { exit 1 }
           if (Select-String -Path prova\esito.txt -Pattern 'visibile=False' -Quiet) { exit 1 }
+          if (-not $m.HasExited) { $m.Kill() }
+          exit 0
+      - name: Prova l'aggiornamento
+        shell: pwsh
+        run: |
+          mkdir agg | Out-Null
+          Copy-Item dist\WindowWidget.exe agg\WindowWidget.exe
+          Copy-Item dist\WindowWidget.exe agg\nuovo.exe
+          $d = (Resolve-Path agg).Path
+          Start-Process agg\WindowWidget.exe -ArgumentList '--swaptest',"$d\nuovo.exe","$d\prova"
+          for ($i = 0; $i -lt 120 -and -not (Test-Path agg\prova\esito.txt); $i++) { Start-Sleep 1 }
+          Get-ChildItem agg | Format-Table Name, Length
+          if (-not (Test-Path agg\prova\esito.txt) -or -not (Test-Path agg\WindowWidget.exe.old) -or (Test-Path agg\nuovo.exe)) { exit 1 }
+          Write-Host 'Aggiornamento riuscito'
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: prova
           path: prova
           if-no-files-found: ignore
-      - name: Pubblica nelle Release
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
+
+  immagini:
+    needs: prova
+    if: always()
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: prova
+          path: prova
+      - name: Salva le immagini della prova nel ramo "prove"
         run: |
-          $v = python -c "import core; print(core.VERSION)"
-          gh release view "v$v" *> $null
-          if ($LASTEXITCODE -eq 0) { gh release upload "v$v" dist/WindowWidget.exe --clobber }
-          else { gh release create "v$v" dist/WindowWidget.exe --title "Window Widget $v" --notes "Scarica WindowWidget.exe e aprilo con un doppio clic." }
-          exit $LASTEXITCODE
+          cd prova
+          git init -q -b prove
+          git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com add -A
+          git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com commit -qm "Prova automatica"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" prove
+
+  pubblica:
+    needs: prova
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: programma
+          path: dist
+      - name: Pubblica nelle Release
+        run: |
+          v=$(sed -n 's/^VERSION = "\(.*\)"/\1/p' core.py)
+          if gh release view "v$v" >/dev/null 2>&1; then gh release upload "v$v" dist/WindowWidget.exe --clobber
+          else gh release create "v$v" dist/WindowWidget.exe --title "Window Widget $v" --notes "Scarica WindowWidget.exe e aprilo con un doppio clic."; fi

@@ -1,13 +1,13 @@
 """Window Widget - configurazione, dati di sistema, meteo e funzioni di Windows."""
-import json, os, sys, threading, time, urllib.parse, urllib.request, uuid
+import hashlib, json, math, os, struct, subprocess, sys, tempfile, threading, time, urllib.parse, urllib.request, uuid, wave
 from collections import deque
 
 import psutil
 import i18n
-from PySide6.QtCore import QObject, QTimer, Signal
+from PySide6.QtCore import QObject, Qt, QTimer, Signal
 
 APP = "Window Widget"
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 WIN = sys.platform == "win32"
 
 
@@ -56,6 +56,8 @@ class System(QObject):
         super().__init__()
         self.cpu, self.ram, self.battery = 0.0, None, None
         self.cpu_hist, self.ram_hist = deque([0.0] * 60, 60), deque([0.0] * 60, 60)
+        self.down, self.up, self._net, self._net_at = 0.0, 0.0, {}, 0.0
+        self.down_hist, self.up_hist = deque([0.0] * 60, 60), deque([0.0] * 60, 60)
         psutil.cpu_percent()
         self.sample()
         self.timer = QTimer(self)
@@ -76,10 +78,32 @@ class System(QObject):
         self.ram = psutil.virtual_memory()
         self.cpu_hist.append(self.cpu)
         self.ram_hist.append(self.ram.percent)
+        self.network()
         try:
             self.battery = psutil.sensors_battery()
         except Exception:
             self.battery = None
+
+
+    def network(self):
+        """Byte al secondo della scheda piu' attiva: sommarle conterebbe due volte VPN e macchine virtuali."""
+        now, new = time.monotonic(), {}
+        try:
+            new = {k: (v.bytes_recv, v.bytes_sent) for k, v in psutil.net_io_counters(pernic=True).items()
+                   if not k.lower().startswith(("lo", "loopback"))}
+        except Exception:
+            pass
+        dt = now - self._net_at
+        best = (0.0, 0.0)
+        if self._net and 0 < dt < 10:
+            for k, (a, b) in new.items():
+                if k in self._net:
+                    d = (max(0, a - self._net[k][0]) / dt, max(0, b - self._net[k][1]) / dt)
+                    best = max(best, d, key=sum)
+        self.down, self.up = best
+        self._net, self._net_at = new, now
+        self.down_hist.append(best[0])
+        self.up_hist.append(best[1])
 
 
 # ---------- meteo (Open-Meteo, senza chiave) ----------
@@ -99,8 +123,11 @@ def search_city(name):
 
 
 def parse_forecast(d):
-    c, day = d["current"], d["daily"]
+    c, day, h = d["current"], d["daily"], d["hourly"]
     return {
+        "uv": c.get("uv_index"), "shift": d.get("utc_offset_seconds", 0),
+        "hours": [{"at": a, "temp": t, "code": int(k), "day": bool(y)} for a, t, k, y in
+                  zip(h["time"], h["temperature_2m"], h["weather_code"], h["is_day"]) if t is not None and k is not None],
         "temp": c["temperature_2m"], "feels": c["apparent_temperature"], "hum": c["relative_humidity_2m"],
         "wind": c["wind_speed_10m"], "code": int(c["weather_code"]), "day": bool(c["is_day"]),
         "days": [{"date": a, "code": int(b), "max": x, "min": n} for a, b, x, n in
@@ -132,8 +159,9 @@ class Weather(QObject):
 
     def _fetch(self, k, city):
         q = urllib.parse.urlencode({
-            "latitude": city["lat"], "longitude": city["lon"], "timezone": "auto", "forecast_days": 5,
-            "current": "temperature_2m,apparent_temperature,relative_humidity_2m,is_day,weather_code,wind_speed_10m",
+            "latitude": city["lat"], "longitude": city["lon"], "timezone": "auto", "forecast_days": 8, "timeformat": "iso8601",
+            "current": "temperature_2m,apparent_temperature,relative_humidity_2m,is_day,weather_code,wind_speed_10m,uv_index",
+            "hourly": "temperature_2m,weather_code,is_day",
             "daily": "weather_code,temperature_2m_max,temperature_2m_min"}, safe=",")
         try:
             res = parse_forecast(get_json("https://api.open-meteo.com/v1/forecast?" + q))
@@ -150,6 +178,163 @@ class Weather(QObject):
         else:
             self.failed.add(k)
         self.changed.emit()
+
+
+# ---------- aggiornamenti ----------
+REPO = "smartwebtools-it/windowwidget"
+PAGE = f"https://github.com/{REPO}/releases/latest"
+
+
+def newer(a, b=VERSION):
+    try:
+        n = lambda v: tuple(int(x) for x in v.lstrip("v").split("."))
+        return n(a) > n(b)
+    except ValueError:
+        return False
+
+
+def swap_exe(new, exe):
+    """Windows lascia rinominare un programma aperto: il vecchio diventa .old, il nuovo prende il suo nome."""
+    old = exe + ".old"
+    if os.path.exists(old):
+        os.remove(old)
+    os.rename(exe, old)
+    try:
+        os.rename(new, exe)
+    except OSError:
+        os.rename(old, exe)
+        raise
+
+
+def start_exe(exe, *args):
+    env = {**os.environ, "PYINSTALLER_RESET_ENVIRONMENT": "1"}
+    subprocess.Popen([exe, *args], env=env, close_fds=True, cwd=os.path.dirname(exe))
+
+
+def clean_old():
+    def run():
+        for _ in range(20):
+            try:
+                os.remove(sys.executable + ".old")
+                return
+            except FileNotFoundError:
+                return
+            except OSError:
+                time.sleep(1)
+    if WIN and getattr(sys, "frozen", False):
+        threading.Thread(target=run, daemon=True).start()
+
+
+class Updater(QObject):
+    """Controlla una volta al giorno; scarica e sostituisce il programma solo quando si preme Aggiorna."""
+    changed = Signal()
+    ready = Signal()
+    _raw = Signal(str)
+
+    def __init__(self):
+        super().__init__()
+        self.version, self.url, self.sha, self.state = "", "", "", ""
+        self._raw.connect(self._relay, Qt.QueuedConnection)
+        self.timer = QTimer(self, interval=24 * 3600 * 1000)
+        self.timer.timeout.connect(self.check)
+
+    def _relay(self, what): getattr(self, what).emit()
+
+    def begin(self):
+        if WIN and getattr(sys, "frozen", False):
+            self.timer.start()
+            QTimer.singleShot(15000, self.check)
+
+    def check(self):
+        if self.state in ("checking", "loading"):
+            return
+        self.state = "checking"
+        self.changed.emit()
+        threading.Thread(target=self._check, daemon=True).start()
+
+    def _check(self):
+        try:
+            d = get_json(f"https://api.github.com/repos/{REPO}/releases/latest")
+            a = next(x for x in d["assets"] if x["name"] == "WindowWidget.exe")
+            if newer(d["tag_name"]):
+                self.version, self.url = d["tag_name"].lstrip("v"), a["browser_download_url"]
+                self.sha = (a.get("digest") or "").removeprefix("sha256:")
+                self.state = "new"
+            else:
+                self.state = "latest"
+        except Exception:
+            self.state = "error"
+        self._raw.emit('changed')
+
+    def install(self):
+        if self.state == "loading" or not self.url:
+            return
+        self.state = "loading"
+        self.changed.emit()
+        threading.Thread(target=self._install, daemon=True).start()
+
+    def _install(self):
+        new = sys.executable + ".new"
+        try:
+            if not self.sha:
+                raise ValueError("impronta mancante")
+            h = hashlib.sha256()
+            req = urllib.request.Request(self.url, headers={"User-Agent": f"WindowWidget/{VERSION}"})
+            with urllib.request.urlopen(req, timeout=30) as r, open(new, "wb") as f:
+                while b := r.read(1 << 18):
+                    h.update(b)
+                    f.write(b)
+            if h.hexdigest() != self.sha:
+                raise ValueError("file non integro")
+            swap_exe(new, sys.executable)
+        except Exception:
+            try:
+                os.remove(new)
+            except OSError:
+                pass
+            self.state = "failed"
+            self._raw.emit('changed')
+            return
+        self._raw.emit('ready')
+
+
+# ---------- musichetta del timer (composta qui, nessun file esterno) ----------
+def melody():
+    path = os.path.join(tempfile.gettempdir(), "WindowWidget-timer.wav")
+    rate, notes = 22050, [(659, 0), (784, .18), (988, .36), (1319, .54), (988, .90), (1319, 1.08),
+                          (659, 1.8), (784, 1.98), (988, 2.16), (1319, 2.34), (1175, 2.70), (1319, 2.88)]
+    buf = [0.0] * int(rate * 4.4)
+    for f, t in notes:
+        a = int(t * rate)
+        for i in range(min(int(rate * 1.3), len(buf) - a)):
+            x = i / rate
+            buf[a + i] += math.exp(-4.2 * x) * min(1, i / 60) * (
+                math.sin(math.tau * f * x) + .35 * math.sin(math.tau * 2 * f * x) + .12 * math.sin(math.tau * 3 * f * x))
+    top = max(map(abs, buf))
+    with wave.open(path, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(b"".join(struct.pack("<h", int(v / top * 21000)) for v in buf))
+    return path
+
+
+def play_melody():
+    def run():
+        try:
+            p = melody()
+            if WIN:
+                import winsound
+                winsound.PlaySound(p, winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_NODEFAULT)
+        except Exception:
+            pass
+    threading.Thread(target=run, daemon=True).start()
+
+
+def stop_melody():
+    if WIN:
+        import winsound
+        winsound.PlaySound(None, 0)
 
 
 def weather_kind(code):
@@ -208,6 +393,9 @@ if WIN:
     def send_top(hwnd):
         _u.SetWindowPos(hwnd, _TOPMOST, 0, 0, 0, 0, _FLAGS)
 
+    def foreground():
+        return _u.GetForegroundWindow()
+
     def desktop_foreground():
         """HWND del desktop se e' lui la finestra attiva, altrimenti None."""
         h = _u.GetForegroundWindow()
@@ -228,5 +416,6 @@ if WIN:
 else:
     def send_bottom(hwnd): pass
     def send_top(hwnd): pass
+    def foreground(): return None
     def desktop_foreground(): return None
     def is_below(hwnd, other): return False

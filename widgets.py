@@ -1,9 +1,9 @@
 """Window Widget - i sei widget: opzioni e disegno. Tutte le misure sono a scala 1."""
-import calendar, math, time
+import calendar, math, os, time
 from datetime import date, datetime, timedelta
 
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QFontMetricsF, QLinearGradient, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QColor, QFont, QFontMetricsF, QImage, QImageReader, QLinearGradient, QPainter, QPainterPath, QPen
 
 import i18n
 from core import weather_kind
@@ -143,67 +143,252 @@ def weather_icon(p, x, y, s, kind, day=True):
 
 
 # ---------- i widget ----------
+PALETTE = [("#FFFFFF", "Bianco"), ("#FF453A", "Rosso"), ("#FF9F0A", "Arancione"), ("#FFD60A", "Giallo"), ("#32D74B", "Verde"),
+           ("#4CA3FF", "Blu"), ("#2F62E8", "Blu scuro"), ("#BF5AF2", "Viola"), ("#FF5FA2", "Rosa")]
+
+
+def lighter(color, amount):
+    """amount da 0 (colore pieno) a 100 (quasi bianco)"""
+    c, k = QColor(color), max(0, min(100, amount)) * .85 / 100
+    return QColor(*(round(v + (255 - v) * k) for v in (c.red(), c.green(), c.blue())))
+
+
+class Opt:
+    def __init__(self, key, name, typ, value, choices=None, when=None):
+        self.key, self.name, self.typ, self.value, self.choices = key, name, typ, value, choices
+        self.when = when or (lambda o: True)
+
+
+BIG = lambda o: o["size"] != "s"
+
+
 class Kind:
     id = name = desc = words = ""
     accent = ACCENTS[0]
-    options = []  # (chiave, etichetta, tipo, scelte, valore iniziale)
+    accent_name = "Colore"  # vuoto: il widget non usa un colore
+    options = []
+    sizes = ()              # tra s, m, l; vuoto: si ingrandisce tutto insieme
+    size0 = "m"
+    source = ""             # media, mixer, disks
+    keyboard = False
+    wheel = False
 
     def defaults(self):
         d = {"accent": self.accent, "opacity": 92, "scale": 100}
-        d.update({k: v for k, _, _, _, v in self.options})
+        if self.sizes:
+            d["size"] = self.size0
+        d.update({x.key: x.value for x in self.options})
         return d
 
+    def upgrade(self, o):
+        """Porta le impostazioni salvate da una versione precedente a quella attuale."""
+        new = {**self.defaults(), **o}
+        if self.sizes:
+            new["scale"] = 100
+            if new["size"] not in self.sizes:
+                new["size"] = self.size0
+        return new
+
     def title(self, o): return T(self.name)
-    def click(self, x, y, o, st): return False
+
+    def scroll(self, st, step): return False
+
+
+def arrow(p, cx, cy, s, r=5, color=DIM):
+    p.setBrush(Qt.NoBrush)
+    p.setPen(QPen(color, 2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+    q = QPainterPath(QPointF(cx - r * .55 * s, cy - r))
+    q.lineTo(cx + r * .55 * s, cy)
+    q.lineTo(cx - r * .55 * s, cy + r)
+    p.drawPath(q)
+
+
+def pill(p, x, y, w, h, s, fill, color=INK, px=13, weight=600, r=8):
+    p.setPen(Qt.NoPen)
+    p.setBrush(fill)
+    p.drawRoundedRect(QRectF(x, y, w, h), r, r)
+    if s:
+        text(p, x + 3, y, w - 6, h, s, px, weight, color, C)
+
+
+def scrollbar(p, x, y, h, shown, total, first):
+    if total > shown:
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(255, 255, 255, 70))
+        k = h * shown / total
+        p.drawRoundedRect(QRectF(x, y + (h - k) * first / (total - shown), 3, k), 1.5, 1.5)
+
+
+def paragraph(px, weight, width, s):
+    """Righe di un testo che va a capo, anche nelle parole troppo lunghe."""
+    m, rows, line = QFontMetricsF(font(px, weight)), [], ""
+    for word in s.split():
+        while m.horizontalAdvance(word) > width:
+            n = next((i for i in range(len(word), 1, -1) if m.horizontalAdvance(word[:i]) <= width), 1)
+            if line:
+                rows.append(line)
+                line = ""
+            rows.append(word[:n])
+            word = word[n:]
+        t = f"{line} {word}".strip()
+        if m.horizontalAdvance(t) > width:
+            rows.append(line)
+            t = word
+        line = t
+    return rows + [line] if line else rows
 
 
 class Meteo(Kind):
     id, name = "meteo", "Meteo"
-    desc = "Temperatura, vento, umidità e previsioni della tua città."
+    desc = "Temperatura e previsioni della tua città, anche ora per ora."
     words = "tempo temperatura previsioni pioggia sole neve gradi città vento umidità"
-    options = [("unit", "Temperatura", "choice", [("c", "°C"), ("f", "°F")], "c"),
-               ("forecast", "Mostra i prossimi giorni", "bool", None, True)]
-    sample = {"temp": 14, "feels": 13, "hum": 62, "wind": 11, "code": 2, "day": True, "at": 0, "days": None}
+    sizes, accent_name, wheel = ("s", "m", "l"), "", True
+    options = [Opt("num", "Colore dei gradi", "color", "#4CA3FF"), Opt("light", "Chiarezza", "light", 0),
+               Opt("bold", "Testo in grassetto", "bool", False),
+               Opt("unit", "Temperatura", "choice", "c", [("c", "°C"), ("f", "°F")]),
+               Opt("uv", "Mostra l'indice UV", "bool", False, when=BIG),
+               Opt("hum", "Mostra l'umidità", "bool", True, when=BIG),
+               Opt("feels", "Mostra la temperatura percepita", "bool", False, when=BIG)]
+
+    def upgrade(self, o):
+        if "size" not in o:
+            o = {**o, "size": "m" if o.get("forecast", True) else "s"}
+        if "num" not in o and o.get("accent"):
+            o = {**o, "num": o["accent"]}
+        return super().upgrade(o)
 
     def title(self, o):
         return f"{T(self.name)} · {o['city']['name']}" if o.get("city") else T(self.name)
 
-    def size(self, o): return (300, 200) if o["forecast"] else (300, 116)
+    @staticmethod
+    def extra(o): return BIG(o) and (o["uv"] or o["hum"] or o["feels"])
+
+    def size(self, o):
+        e = 22 if self.extra(o) else 0
+        return {"s": (300, 116), "m": (300, 200 + e), "l": (360, 418 + e)}[o["size"]]
+
+    def scroll(self, st, step):
+        a = st.get("hour", 0)
+        st["hour"] = max(0, min(16, a + step))
+        return st["hour"] != a
+
+    def click(self, act, o, st, app): return self.scroll(st, act[1])
+
+    @staticmethod
+    def sample():
+        t = datetime.now().replace(minute=0, second=0, microsecond=0)
+        tm = [14, 15, 15, 14, 13, 12, 11, 10]
+        return {"temp": 14, "feels": 13, "hum": 62, "wind": 11, "code": 2, "day": True, "at": time.time(), "uv": 2, "shift": None,
+                "hours": [{"at": (t + timedelta(hours=i)).isoformat(), "temp": tm[i % 8], "code": (2, 0, 0, 3, 61, 61, 3, 1)[i % 8], "day": True}
+                          for i in range(24)],
+                "days": [{"date": (t.date() + timedelta(i)).isoformat(), "code": c, "max": a, "min": b} for i, (c, a, b) in
+                         enumerate([(2, 15, 9), (0, 16, 8), (61, 13, 9), (3, 12, 7), (1, 14, 6), (0, 15, 5), (80, 11, 6), (2, 12, 7)])]}
 
     def paint(self, p, o, ctx):
         w, h = self.size(o)
         card(p, w, h, o)
+        B = 200 if o["bold"] else 0
+        tx = lambda x, y, ww, hh, s, px, weight=400, color=INK, align=L: text(p, x, y, ww, hh, s, px, min(900, weight + B), color, align)
         city = o.get("city") or {"name": T("La tua città")}
         if ctx.preview:
-            t = date.today()
-            d, failed = dict(self.sample), False
-            d["days"] = [{"date": (t + timedelta(i)).isoformat(), "code": c, "max": a, "min": b}
-                         for i, (c, a, b) in enumerate([(2, 15, 9), (0, 16, 8), (61, 13, 9), (3, 12, 7), (1, 14, 6)])]
+            d, failed = self.sample(), False
         else:
             d, failed = ctx.weather.get(city) if "lat" in city else (None, False)
         if not d:
-            text(p, 18, 14, w - 36, 22, city["name"], 15, 600)
-            text(p, 18, 40, w - 36, 22, T("Nessuna connessione, riprovo tra poco" if failed else "Carico il meteo…"), 13,
-                 color=DIM)
+            tx(18, 14, w - 36, 22, city["name"], 15, 600)
+            tx(18, 40, w - 36, 22, T("Nessuna connessione, riprovo tra poco" if failed else "Carico il meteo…"), 13, color=DIM)
             return
         deg = lambda v: f"{round(v * 9 / 5 + 32 if o['unit'] == 'f' else v)}°"
+        here = datetime.now() if d["shift"] is None else datetime.utcfromtimestamp(time.time() + d["shift"])  # ora di quella citta'
+        days = [g for g in d["days"] if g["date"] >= here.date().isoformat()]
         kind, words = weather_kind(d["code"])
+        tx(18, 13, w - 116, 20, city["name"], 14, 600)
+        big = deg(d["temp"]) + o["unit"].upper()
+        tx(16, 32, 170, 54, big, 42, 600, lighter(o["num"], o["light"]))
+        x = 16 + QFontMetricsF(font(42, min(900, 600 + B))).horizontalAdvance(big) + 14
+        if days:
+            for y, s, v in ((40, -1, days[0]["max"]), (60, 1, days[0]["min"])):
+                p.setBrush(Qt.NoBrush)
+                p.setPen(QPen(DIM, 1.8, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+                p.drawLine(QPointF(x + 4, y + 4.5), QPointF(x + 4, y + 13.5))
+                p.drawPolyline([QPointF(x + .8, y + 9 + 1.3 * s), QPointF(x + 4, y + 9 + 4.5 * s), QPointF(x + 7.2, y + 9 + 1.3 * s)])
+                tx(x + 13, y, 44, 18, deg(v), 14, 500)
         old = not ctx.preview and time.time() - d["at"] > 45 * 60
-        text(p, 18, 13, 170, 20, city["name"], 14, 600)
-        text(p, 16, 32, 150, 54, deg(d["temp"]) + o["unit"].upper(), 42, 600, QColor(o["accent"]))
-        text(p, 18, 85, 264, 18, T("Dati delle") + " " + datetime.fromtimestamp(d["at"]).strftime("%H:%M") if old else
-             f"{T(words)} · {T('vento')} {round(d['wind'])} km/h · {T('umidità')} {round(d['hum'])}%", 12, color=DIM)
+        tx(18, 85, w - 36, 18, T("Dati delle") + " " + datetime.fromtimestamp(d["at"]).strftime("%H:%M") if old else
+           f"{T(words)} · {T('vento')} {round(d['wind'])} km/h", 12, color=DIM)
         weather_icon(p, w - 88, 14, 68, kind, d["day"])
-        if o["forecast"]:
-            p.setPen(QPen(FAINT, 1))
-            p.drawLine(QPointF(18, 112), QPointF(w - 18, 112))
-            days = d["days"][1:5]
-            cw = (w - 24) / max(1, len(days))
-            for i, g in enumerate(days):
+        if o["size"] == "s":
+            return
+        y = 107
+        if self.extra(o):
+            bits = []
+            if o["uv"] and d.get("uv") is not None:
+                bits.append(f"UV {round(d['uv'])}")
+            if o["hum"]:
+                bits.append(f"{T('Umidità')} {round(d['hum'])}%")
+            if o["feels"]:
+                bits.append(f"{T('Percepita')} {deg(d['feels'])}")
+            tx(18, y - 2, w - 36, 18, " · ".join(bits), 12, color=DIM)
+            y += 22
+        line = lambda yy: (p.setPen(QPen(FAINT, 1)), p.drawLine(QPointF(18, yy), QPointF(w - 18, yy)))
+        name = lambda g: i18n.day(date.fromisoformat(g["date"]).weekday())
+        line(y + 5)
+        if o["size"] == "m":
+            some = days[1:5]
+            cw = (w - 24) / max(1, len(some))
+            for i, g in enumerate(some):
                 x = 12 + cw * i
-                text(p, x, 117, cw, 18, i18n.day(date.fromisoformat(g["date"]).weekday())[:3], 12, color=DIM, align=C)
-                weather_icon(p, x + cw / 2 - 14, 137, 28, weather_kind(g["code"])[0])
-                text(p, x, 168, cw, 20, f"{deg(g['max'])} / {deg(g['min'])}", 12, 600, align=C)
+                tx(x, y + 10, cw, 18, name(g)[:3], 12, color=DIM, align=C)
+                weather_icon(p, x + cw / 2 - 14, y + 30, 28, weather_kind(g["code"])[0])
+                tx(x, y + 61, cw, 20, f"{deg(g['max'])} / {deg(g['min'])}", 12, 600, align=C)
+            return
+        # grande: ora per ora, poi sette giorni
+        now = here.replace(minute=0, second=0, microsecond=0).isoformat()[:16]
+        hours = [g for g in d["hours"] if g["at"][:16] >= now][:24]
+        first = min(ctx.state.get("hour", 0), max(0, len(hours) - 8))
+        some, cw = hours[first:first + 8], (w - 56) / 8
+        if len(hours) > 8:
+            for cx, s, on in ((15, -1, first > 0), (w - 15, 1, first < len(hours) - 8)):
+                if on:
+                    arrow(p, cx, y + 50, s)
+                    ctx.hit(cx - 15, y + 14, 30, 72, "hour", 4 * s)
+        if some:
+            lo, hi = min(g["temp"] for g in some), max(g["temp"] for g in some)
+            pts = [QPointF(28 + cw * (i + .5), y + 92 - 14 * ((g["temp"] - lo) / (hi - lo) if hi > lo else .5)) for i, g in enumerate(some)]
+            for i, g in enumerate(some):
+                x = 28 + cw * i
+                tx(x - 3, y + 11, cw + 6, 16, T("Ora") if first + i == 0 else g["at"][11:13], 12, 600 if first + i == 0 else 400,
+                   INK if first + i == 0 else DIM, C)
+                weather_icon(p, x + cw / 2 - 12, y + 28, 24, weather_kind(g["code"])[0], g["day"])
+                tx(x - 3, y + 54, cw + 6, 18, deg(g["temp"]), 13, 600, align=C)
+            c = lighter(o["num"], o["light"])
+            p.setPen(QPen(c, 2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            p.setBrush(Qt.NoBrush)
+            p.drawPolyline(pts)
+            p.setPen(Qt.NoPen)
+            p.setBrush(c)
+            for q in pts:
+                p.drawEllipse(q, 2.6, 2.6)
+        y += 104
+        line(y)
+        week = days[:7]
+        lo, hi = min(g["min"] for g in week), max(g["max"] for g in week)
+        for i, g in enumerate(week):
+            yy = y + 7 + 27 * i
+            tx(18, yy, 92, 26, T("Oggi") if g["date"] == here.date().isoformat() else name(g).capitalize(), 13, 600 if i == 0 else 400)
+            weather_icon(p, 112, yy + 1, 24, weather_kind(g["code"])[0])
+            tx(142, yy, 40, 26, deg(g["min"]), 13, color=DIM, align=R)
+            tx(w - 58, yy, 40, 26, deg(g["max"]), 13, 600, align=R)
+            a, b, k = 192, w - 64, max(1, hi - lo)
+            p.setPen(Qt.NoPen)
+            p.setBrush(FAINT)
+            p.drawRoundedRect(QRectF(a, yy + 11, b - a, 4), 2, 2)
+            u, v = a + (b - a) * (g["min"] - lo) / k, a + (b - a) * (g["max"] - lo) / k
+            grad = QLinearGradient(a, 0, b, 0)
+            grad.setColorAt(0, QColor("#4CA3FF"))
+            grad.setColorAt(1, QColor("#FFB03A"))
+            p.setBrush(grad)
+            p.drawRoundedRect(QRectF(u, yy + 11, max(5, v - u), 4), 2, 2)
 
 
 class Batteria(Kind):
@@ -211,8 +396,8 @@ class Batteria(Kind):
     desc = "Carica del portatile, con una faccina che cambia umore."
     words = "carica percentuale portatile alimentazione corrente faccina"
     accent = "#5BD66F"
-    options = [("face", "Mostra la faccina", "bool", None, True),
-               ("left", "Mostra il tempo rimasto", "bool", None, True)]
+    options = [Opt('face', 'Mostra la faccina', 'bool', True),
+               Opt('left', 'Mostra il tempo rimasto', 'bool', True)]
 
     def size(self, o): return (270, 116) if o["face"] else (190, 116)
 
@@ -286,7 +471,7 @@ class Cpu(Kind):
     id, name = "cpu", "CPU"
     desc = "Quanto lavora il processore, con il grafico dell'ultimo minuto."
     words = "processore prestazioni uso grafico velocità"
-    options = [("graph", "Mostra il grafico", "bool", None, True)]
+    options = [Opt('graph', 'Mostra il grafico', 'bool', True)]
 
     def size(self, o): return (270, 140) if o["graph"] else (170, 92)
 
@@ -308,7 +493,7 @@ class CpuRam(Kind):
     desc = "Processore e memoria uno accanto all'altra, in due anelli."
     words = "processore memoria prestazioni uso anelli gigabyte"
     accent = "#3DD6C6"
-    options = [("gb", "Mostra i GB di RAM usati", "bool", None, True)]
+    options = [Opt('gb', 'Mostra i GB di RAM usati', 'bool', True)]
 
     def size(self, o): return (270, 160)
 
@@ -337,126 +522,738 @@ class Orologio(Kind):
     id, name = "orologio", "Orologio"
     desc = "L'ora esatta, digitale o con le lancette."
     words = "ora ore minuti secondi tempo analogico digitale lancette data"
-    options = [("style", "Aspetto", "choice", [("digital", "Digitale"), ("analog", "Lancette")], "digital"),
-               ("seconds", "Mostra i secondi", "bool", None, True),
-               ("h24", "Formato 24 ore", "bool", None, True),
-               ("date", "Mostra la data", "bool", None, True)]
+    sizes, size0, accent_name = ("s", "l"), "s", "Colore dei secondi"
+    options = [Opt("style", "Aspetto", "choice", "digital", [("digital", "Digitale"), ("analog", "Lancette")]),
+               Opt("num", "Colore dell'ora", "color", "#FFFFFF"), Opt("light", "Chiarezza", "light", 0),
+               Opt("thick", "Spessore dei numeri", "steps", 3, (1, 5), when=lambda o: o["style"] == "digital"),
+               Opt("seconds", "Mostra i secondi", "bool", True),
+               Opt("h24", "Formato 24 ore", "bool", True, when=lambda o: o["style"] == "digital"),
+               Opt("date", "Mostra la data", "bool", True)]
+
+    def upgrade(self, o):
+        if "size" not in o:
+            o = {**o, "size": "l" if o.get("scale", 100) > 100 else "s"}
+        return super().upgrade(o)
 
     def size(self, o):
+        big = o["size"] == "l"
         if o["style"] == "analog":
-            return (180, 206 if o["date"] else 180)
-        return (270, 116 if o["date"] else 92)
+            a = 270 if big else 180
+            return a, a + (32 if big else 26) * o["date"]
+        return (420, 184 if o["date"] else 146) if big else (270, 116 if o["date"] else 92)
 
     def paint(self, p, o, ctx):
         w, h = self.size(o)
         card(p, w, h, o)
-        n, c = datetime.now(), QColor(o["accent"])
-        dot = "." if i18n.lang() == "de" else ""
-        day = f"{i18n.day(n.weekday())}{',' if dot else ''} {n.day}{dot} {i18n.month(n.month - 1)}"
+        n, c, ink, k = datetime.now(), QColor(o["accent"]), lighter(o["num"], o["light"]), 1.6 if o["size"] == "l" else 1
+        dot, wd = "." if i18n.lang() == "de" else "", i18n.day(n.weekday())
         if o["style"] == "digital":
+            weight, extra = [(300, 0), (400, 0), (600, 0), (700, 0), (700, 2.6)][o["thick"] - 1]
             hh = f"{n.hour:02d}" if o["h24"] else str(n.hour % 12 or 12)
-            s, f = f"{hh}:{n.minute:02d}", font(54, 600)
+            s, f = f"{hh}:{n.minute:02d}", font(round(54 * k), weight)
             tail = f"{n.second:02d}" if o["seconds"] else ""
             if not o["h24"]:
                 tail += (" " if tail else "") + ("AM" if n.hour < 12 else "PM")
-            digits = QFontMetricsF(f).horizontalAdvance("0")
-            wide = QFontMetricsF(f).horizontalAdvance(":") + digits * (len(s) - 1)
-            x = 18
-            p.setFont(f)
-            p.setPen(INK)
+            m = QFontMetricsF(f)
+            digit, colon = max(m.horizontalAdvance(x) for x in "0123456789"), m.horizontalAdvance(":")
+            x, base, q = 18 * k, 45 * k + m.capHeight() / 2, QPainterPath()
             for ch in s:  # cifre tutte larghe uguali: l'ora non balla
-                cw = digits if ch != ":" else wide - digits * (len(s) - 1)
-                p.drawText(QRectF(x - 4, 14, cw + 8, 62), C, ch)
+                cw = colon if ch == ":" else digit
+                q.addText(QPointF(x + (cw - m.horizontalAdvance(ch)) / 2, base), f, ch)
                 x += cw
-            text(p, x + 9, 38, w - x - 12, 30, tail, 20, 600, c)
+            p.setBrush(ink)
+            p.setPen(QPen(ink, extra * k, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin) if extra else Qt.NoPen)
+            p.drawPath(q)
+            text(p, x + 9 * k, base - 24 * k, w - x - 10 * k, 30 * k, tail, round(20 * k), 600, c)
             if o["date"]:
-                text(p, 19, 79, w - 36, 22, day[0].upper() + day[1:], 14, color=DIM)
+                day = f"{wd}{',' if dot else ''} {n.day}{dot} {i18n.month(n.month - 1)}"
+                text(p, 19 * k, 79 * k, w - 36 * k, 22 * k, day[0].upper() + day[1:], round(14 * k), color=DIM)
             return
+        k = w / 180
         cx = cy = w / 2
-        r = w / 2 - 18
+        r = w / 2 - 18 * k
         for i in range(60 if o["seconds"] else 12):
             a = math.tau * i / (60 if o["seconds"] else 12)
             big = i % 5 == 0 or not o["seconds"]
-            p.setPen(QPen(INK if big else QColor(255, 255, 255, 80), 2.2 if big else 1, Qt.SolidLine, Qt.RoundCap))
-            k = r - (8 if big else 4)
-            p.drawLine(QPointF(cx + math.sin(a) * k, cy - math.cos(a) * k), QPointF(cx + math.sin(a) * r, cy - math.cos(a) * r))
+            p.setPen(QPen(ink if big else alpha(ink, 80), (2.2 if big else 1) * k, Qt.SolidLine, Qt.RoundCap))
+            u = r - (8 if big else 4) * k
+            p.drawLine(QPointF(cx + math.sin(a) * u, cy - math.cos(a) * u), QPointF(cx + math.sin(a) * r, cy - math.cos(a) * r))
 
         def hand(turn, length, width, col):
             a = math.tau * turn
-            p.setPen(QPen(col, width, Qt.SolidLine, Qt.RoundCap))
+            p.setPen(QPen(col, width * k, Qt.SolidLine, Qt.RoundCap))
             p.drawLine(QPointF(cx, cy), QPointF(cx + math.sin(a) * length, cy - math.cos(a) * length))
-        hand((n.hour % 12 + n.minute / 60) / 12, r * .52, 5, INK)
-        hand((n.minute + n.second / 60) / 60, r * .78, 3.5, INK)
+        hand((n.hour % 12 + n.minute / 60) / 12, r * .52, 5, ink)
+        hand((n.minute + n.second / 60) / 60, r * .78, 3.5, ink)
         if o["seconds"]:
             hand(n.second / 60, r * .86, 1.6, c)
         p.setPen(Qt.NoPen)
-        p.setBrush(c)
-        p.drawEllipse(QPointF(cx, cy), 4.5, 4.5)
+        p.setBrush(c if o["seconds"] else ink)
+        p.drawEllipse(QPointF(cx, cy), 4.5 * k, 4.5 * k)
         if o["date"]:
-            text(p, 8, 174, w - 16, 20, f"{i18n.day(n.weekday())[:3]} {n.day}{dot} {i18n.month(n.month - 1)}", 13, color=DIM, align=C)
+            text(p, 8, w - 6 * k, w - 16, 20 * k, f"{wd[:3]} {n.day}{dot} {i18n.month(n.month - 1)}", round(13 * k), color=DIM, align=C)
 
 
 class Calendario(Kind):
     id, name = "calendario", "Calendario"
-    desc = "Il mese intero con il giorno di oggi in evidenza."
+    desc = "Il giorno di oggi in grande e tutto il mese, da sfogliare."
     words = "mese giorno data settimana oggi anno"
-    accent = "#4CA3FF"
-    options = [("first", "La settimana inizia di", "choice", [(0, "Lunedì"), (6, "Domenica")], 0)]
+    accent, sizes, wheel = "#FF8A4C", ("s", "m", "l"), True
+    options = [Opt("first", "La settimana inizia di", "choice", 0, [(0, "Lunedì"), (6, "Domenica")])]
 
-    def size(self, o): return (270, 262)
+    def size(self, o): return {"s": (206, 252), "m": (400, 226), "l": (340, 452)}[o["size"]]
 
-    @staticmethod
-    def month(st):
-        t, k = date.today(), st.get("shift", 0)
-        i = t.year * 12 + t.month - 1 + k
-        return i // 12, i % 12 + 1
+    def scroll(self, st, step):
+        st["shift"] = max(-1200, min(1200, st.get("shift", 0) + (1 if step > 0 else -1)))
+        return True
+
+    def click(self, act, o, st, app):
+        st["shift"] = 0 if act[0] == "today" else st.get("shift", 0) + act[1]
+        return True
 
     def paint(self, p, o, ctx):
         w, h = self.size(o)
         card(p, w, h, o)
-        t, c = date.today(), QColor(o["accent"])
-        y, m = self.month(ctx.state)
-        text(p, 18, 13, 170, 24, f"{i18n.month(m - 1).capitalize()} {y}", 16, 600)
-        p.setBrush(Qt.NoBrush)
-        p.setPen(QPen(DIM, 2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-        for cx, s in ((w - 58, -1), (w - 28, 1)):
-            q = QPainterPath(QPointF(cx - 3 * s, 19))
-            q.lineTo(cx + 3 * s, 25)
-            q.lineTo(cx - 3 * s, 31)
-            p.drawPath(q)
-        cw = (w - 24) / 7
+        t, c, z = date.today(), QColor(o["accent"]), o["size"]
+        dark = QColor("#101216")
+        wd, mon = i18n.day(t.weekday()).capitalize(), i18n.month(t.month - 1)
+        k = t.year * 12 + t.month - 1 + ctx.state.get("shift", 0)
+        yy, mm = k // 12, k % 12 + 1
+        # il foglio di oggi
+        q = QPainterPath()
+        if z == "s":
+            text(p, 14, 10, 60, 40, str(t.day), 34, 700, c)
+            x = 14 + QFontMetricsF(font(34, 700)).horizontalAdvance(str(t.day)) + 9
+            text(p, x, 12, w - x - 8, 19, wd, 13, 600)
+            text(p, x, 29, w - x - 8, 17, f"{mon} {t.year}", 12, color=DIM)
+            gx, gy, cw, rh, px = 10, 54, (w - 20) / 7, 24, 12
+        elif z == "m":
+            q.addRoundedRect(QRectF(10, 10, 142, h - 20), 9, 9)
+            p.fillPath(q, c)
+            text(p, 16, 26, 130, 24, wd, 17, 600, dark, C)
+            text(p, 16, 52, 130, 100, str(t.day), 84, 700, dark, C)
+            text(p, 16, 158, 130, 22, f"{mon} {t.year}", 14, 600, dark, C)
+            gx, gy, cw, rh, px = 164, 10, (w - 176) / 7, 26, 13
+        else:
+            q.addRoundedRect(QRectF(10, 10, w - 20, 138), 9, 9)
+            p.fillPath(q, c)
+            text(p, 24, 24, 130, 110, str(t.day), 92, 700, dark, C)
+            text(p, 164, 52, w - 184, 28, wd, 21, 600, dark)
+            text(p, 164, 80, w - 184, 24, f"{mon} {t.year}", 16, 600, dark)
+            gx, gy, cw, rh, px = 14, 160, (w - 28) / 7, 38, 16
+        # testata del mese
+        head = 22 if z == "s" else 28 if z == "m" else 34
+        gw, mid = cw * 7, gy + head / 2
+        ctx_shift, step = ctx.state.get("shift", 0), 24 if z == "s" else 28
+        for cx, s in ((gx + gw - step * 1.5, -1), (gx + gw - step / 2, 1)):
+            arrow(p, cx, mid, s, 4.5 if z == "s" else 5.5)
+            ctx.hit(cx - step / 2, gy - 3, step, head + 6, "month", s)
+        room = gw - 2 * step - 4
+        if ctx_shift:  # torna al mese attuale
+            s = T("Oggi")
+            pw = QFontMetricsF(font(12, 600)).horizontalAdvance(s) + 14
+            bx = gx + gw - 2 * step - pw - 2
+            pill(p, bx, mid - 10, pw, 20, s, c, dark, 12, r=6)
+            ctx.hit(bx - 2, gy - 3, pw + 4, head + 6, "today", 0)
+            room -= pw + 4
+        name = i18n.month(mm - 1).capitalize()
+        full = f"{name} {yy}"
+        fx = 12 if z == "s" else 15 if z == "m" else 18
+        fits = lambda s: QFontMetricsF(font(fx, 600)).horizontalAdvance(s) <= room
+        text(p, gx + 4, gy, room, head, full if fits(full) else f"{name[:3]} {yy}" if fits(f"{name[:3]} {yy}") else f"{mm}/{yy % 100:02d}", fx, 600)
+        y = gy + head + 2
         for i in range(7):
-            text(p, 12 + cw * i, 44, cw, 20, i18n.day((i + o["first"]) % 7)[0].upper(), 12, 600, DIM, C)
-        for r, week in enumerate(calendar.Calendar(o["first"]).monthdatescalendar(y, m)):
+            text(p, gx + cw * i, y, cw, 18, i18n.day((i + o["first"]) % 7)[0].upper(), 12, 600, DIM, C)
+        y += 19
+        for r, week in enumerate(calendar.Calendar(o["first"]).monthdatescalendar(yy, mm)):
             for i, d in enumerate(week):
-                if d.month != m:
+                if d.month != mm:
                     continue
-                x, yy = 12 + cw * i, 67 + 30 * r
+                x = gx + cw * i
                 if d == t:
                     p.setPen(Qt.NoPen)
                     p.setBrush(c)
-                    p.drawEllipse(QPointF(x + cw / 2, yy + 15), 14, 14)
-                col = QColor("#101216") if d == t else INK if d.weekday() < 6 else QColor("#FF8A8A")
-                text(p, x, yy, cw, 30, str(d.day), 13, 700 if d == t else 400, col, C)
+                    e = min(cw, rh) / 2 - .5
+                    p.drawEllipse(QPointF(x + cw / 2, y + rh * (r + .5)), e, e)
+                col = dark if d == t else INK if d.weekday() < 6 else QColor("#FF8A8A")
+                text(p, x, y + rh * r, cw, rh, str(d.day), px, 700 if d == t else 400, col, C)
 
-    def click(self, x, y, o, st):
-        w = self.size(o)[0]
-        if y > 42:
-            return False
-        if x > w - 43:
-            st["shift"] = st.get("shift", 0) + 1
-        elif x > w - 76:
-            st["shift"] = st.get("shift", 0) - 1
-        elif st.get("shift"):
-            st["shift"] = 0  # un clic sul nome del mese riporta a oggi
+
+def speed(v, bits):
+    v, unit, k = (v * 8, "bit/s", 1000) if bits else (v, "B/s", 1024)
+    for pre in ("", "k", "M", "G"):
+        if v < k * .9995 or pre == "G":
+            break
+        v /= k
+    s = f"{v:.0f}" if not pre or v >= 100 else f"{v:.1f}"
+    if not pre:
+        pre, s = "k", "0" if v < 50 else f"{v / k:.1f}"
+    return (s if i18n.lang() == "en" else s.replace(".", ",")), pre + unit
+
+
+class Rete(Kind):
+    id, name = "rete", "Rete"
+    desc = "Velocità di download e upload in tempo reale."
+    words = "internet connessione velocità download upload wifi banda"
+    accent, accent_name = "#3DD6C6", "Colore"
+    options = [Opt("bits", "Unità di misura", "choice", False, [(False, "MB/s"), (True, "Mbit/s")]),
+               Opt("graph", "Mostra il grafico", "bool", True)]
+
+    def size(self, o): return (270, 160) if o["graph"] else (270, 92)
+
+    def paint(self, p, o, ctx):
+        w, h = self.size(o)
+        card(p, w, h, o)
+        c, c2 = QColor(o["accent"]), QColor("#FF8A4C" if o["accent"].lower() != "#ff8a4c" else "#4CA3FF")
+        if ctx.preview:
+            dn, up = 11.8 * 2**20, 2.1 * 2**20
+            hd, hu = [x * 2**20 for x in (3, 4, 4, 7, 9, 8, 6, 5, 7, 11, 12, 10, 8, 9, 12, 13, 11, 12)], [x * 2**19 for x in (2, 2, 3, 3, 2, 4, 5, 4, 3, 3, 4, 6, 5, 4, 3, 4, 5, 4)]
         else:
-            return False
+            s = ctx.system
+            dn, up, hd, hu = s.down, s.up, s.down_hist, s.up_hist
+        text(p, 18, 13, 200, 20, T("Rete"), 14, 600)
+        for i, (v, col, way, nm) in enumerate(((dn, c, 1, "Download"), (up, c2, -1, "Upload"))):
+            x = 18 + 122 * i
+            p.setBrush(Qt.NoBrush)
+            p.setPen(QPen(col, 2.4, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            p.drawLine(QPointF(x + 5, 43), QPointF(x + 5, 57))
+            p.drawPolyline([QPointF(x, 50 + 2 * way), QPointF(x + 5, 50 + 7 * way), QPointF(x + 10, 50 + 2 * way)])
+            a, b = speed(v, o["bits"])
+            text(p, x + 17, 36, 96, 28, a, 22, 600)
+            text(p, x + 17, 62, 96, 16, b, 12, color=DIM)
+        if o["graph"]:
+            top = max(max(hd), max(hu), 64 * 1024) * 1.1
+            graph(p, 18, 90, w - 36, 54, [100 * v / top for v in hd], c)
+            graph(p, 18, 90, w - 36, 54, [100 * v / top for v in hu], c2)
+
+
+class Note(Kind):
+    id, name = "note", "Note"
+    desc = "Scrivi una nota, premi Invio e resta sul desktop."
+    words = "appunti foglietto promemoria post-it scrivere lista"
+    accent, sizes, keyboard, wheel = "#F5C542", ("m", "l"), True, True
+
+    def defaults(self): return {**super().defaults(), "notes": []}
+
+    def size(self, o): return (300, 250) if o["size"] == "m" else (360, 420)
+
+    def field(self, o):
+        """Il posto della casella dove si scrive."""
+        w, _ = self.size(o)
+        return 14, 42, w - 28, 34
+
+    def scroll(self, st, step):
+        a = st.get("top", 0)
+        st["top"] = max(0, min(st.get("max", 0), a + 40 * step))
+        return st["top"] != a
+
+    def click(self, act, o, st, app):
+        o["notes"] = [n for i, n in enumerate(o["notes"]) if i != act[1]]
+        app.cfg.save()
         return True
 
+    def paint(self, p, o, ctx):
+        w, h = self.size(o)
+        card(p, w, h, o)
+        c = QColor(o["accent"])
+        text(p, 18, 13, w - 36, 22, T("Note"), 15, 600)
+        notes = o["notes"] or ([T("Comprare il latte"), T("Chiamare Marco alle 18")] if ctx.preview else [])
+        if ctx.preview:
+            x, y, ww, hh = self.field(o)
+            pill(p, x, y, ww, hh, "", QColor(255, 255, 255, 20), r=6)
+            text(p, x + 12, y, ww - 24, hh, T("Scrivi una nota e premi Invio"), 13, color=DIM)
+        top, room = 86, h - 86 - 12
+        if not notes:
+            text(p, 18, top + 4, w - 36, 22, T("Nessuna nota"), 13, color=DIM)
+            return
+        m = 18
+        blocks = [paragraph(14, 400, w - 86, n) for n in notes]
+        tall = [len(b) * m + 16 for b in blocks]
+        total = sum(tall) + 6 * (len(tall) - 1)
+        ctx.state["max"] = max(0, total - room)
+        off = ctx.state["top"] = min(ctx.state.get("top", 0), ctx.state["max"])
+        p.save()
+        p.setClipRect(QRectF(0, top, w, room))
+        y = top - off
+        for i, (b, t) in enumerate(zip(blocks, tall)):
+            if y + t > top and y < top + room:
+                pill(p, 14, y, w - 28, t, "", QColor(255, 255, 255, 18), r=6)
+                p.setBrush(c)
+                p.drawRoundedRect(QRectF(14, y + 8, 3, t - 16), 1.5, 1.5)
+                for j, s in enumerate(b):
+                    text(p, 26, y + 8 + m * j, w - 80, m, s, 14)
+                cx, cy = w - 31, y + t / 2
+                p.setPen(QPen(DIM, 1.8, Qt.SolidLine, Qt.RoundCap))
+                p.drawLine(QPointF(cx - 4.5, cy - 4.5), QPointF(cx + 4.5, cy + 4.5))
+                p.drawLine(QPointF(cx + 4.5, cy - 4.5), QPointF(cx - 4.5, cy + 4.5))
+                a, z = max(top, cy - 16), min(top + room, cy + 16)
+                if z > a:
+                    ctx.hit(w - 48, a, 34, z - a, "del", i)
+            y += t + 6
+        p.restore()
+        scrollbar(p, w - 8, top, room, room, total, off)
 
-KINDS = {k.id: k for k in (Meteo(), Batteria(), Cpu(), CpuRam(), Orologio(), Calendario())}
+
+def clock_text(sec):
+    sec = max(0, math.ceil(sec))
+    return f"{sec // 3600}:{sec // 60 % 60:02d}:{sec % 60:02d}" if sec >= 3600 else f"{sec // 60:02d}:{sec % 60:02d}"
+
+
+class Timer(Kind):
+    id, name = "timer", "Timer"
+    desc = "Timer pronti o su misura, con una musichetta alla fine."
+    words = "tempo minuti countdown sveglia pausa cucina studio pomodoro"
+    accent, sizes = "#FF8A4C", ("m", "l")
+
+    def defaults(self): return {**super().defaults(), "run": None}
+
+    def size(self, o): return (300, 164) if o["size"] == "m" else (300, 330)
+
+    @staticmethod
+    def left(run): return run["left"] if run["left"] is not None else run["end"] - time.time()
+
+    def click(self, act, o, st, app):
+        what, x = act
+        r = o["run"]
+        if what == "custom":
+            app.ask_timer(o)
+            return True
+        if what == "start":
+            o["run"] = {"end": time.time() + x, "left": None, "total": x, "rung": False}
+        elif what == "pause" and r:
+            o["run"] = {**r, "left": max(0, r["end"] - time.time())} if r["left"] is None else {**r, "left": None, "end": time.time() + r["left"]}
+        elif what == "stop":
+            o["run"] = None
+            app.stop_sound()
+        app.cfg.save()
+        return True
+
+    def paint(self, p, o, ctx):
+        w, h = self.size(o)
+        card(p, w, h, o)
+        c, big, r = QColor(o["accent"]), o["size"] == "l", o.get("run")
+        dark = QColor("#101216")
+        text(p, 18, 13, w - 36, 22, T("Timer"), 15, 600)
+        soft = QColor(255, 255, 255, 28)
+        if not r:
+            ms = (5, 10, 20, 30)
+            if big:
+                bw = (w - 28 - 10) / 2
+                for i, m in enumerate(ms):
+                    x, y = 14 + (bw + 10) * (i % 2), 44 + 104 * (i // 2)
+                    pill(p, x, y, bw, 94, "", soft, r=10)
+                    text(p, x, y + 14, bw, 44, str(m), 36, 600, c, C)
+                    text(p, x, y + 60, bw, 18, T("minuti"), 13, color=DIM, align=C)
+                    ctx.hit(x, y, bw, 94, "start", m * 60)
+                pill(p, 14, 256, w - 28, 58, T("Timer personalizzato"), soft, px=15, r=10)
+                ctx.hit(14, 256, w - 28, 58, "custom", 0)
+            else:
+                bw = (w - 28 - 24) / 4
+                for i, m in enumerate(ms):
+                    x = 14 + (bw + 8) * i
+                    pill(p, x, 44, bw, 58, "", soft, r=10)
+                    text(p, x, 49, bw, 30, str(m), 23, 600, c, C)
+                    text(p, x, 77, bw, 17, "min", 12, color=DIM, align=C)
+                    ctx.hit(x, 44, bw, 58, "start", m * 60)
+                pill(p, 14, 110, w - 28, 40, T("Timer personalizzato"), soft, px=14, r=10)
+                ctx.hit(14, 110, w - 28, 40, "custom", 0)
+            return
+        left = self.left(r)
+        done, paused = left <= 0, r["left"] is not None
+        part = 100 * max(0, left) / max(1, r["total"])
+        s = T("Tempo scaduto") if done else clock_text(left)
+        if big:
+            ring(p, w / 2, 148, 92, 100 if done else part, c, 12)
+            text(p, w / 2 - 80, 118, 160, 60, s, 19 if done else 38 if left >= 3600 else 46, 600, align=C)
+            if paused and not done:
+                text(p, w / 2 - 70, 174, 140, 20, T("In pausa"), 13, color=DIM, align=C)
+            y, bh = 266, 48
+        else:
+            text(p, 16, 34, w - 32, 54, s, 26 if done else 44, 600, c)
+            if paused and not done:
+                text(p, w - 128, 52, 110, 20, T("In pausa"), 13, color=DIM, align=R)
+            p.setPen(Qt.NoPen)
+            p.setBrush(FAINT)
+            p.drawRoundedRect(QRectF(18, 92, w - 36, 6), 3, 3)
+            p.setBrush(c)
+            p.drawRoundedRect(QRectF(18, 92, max(6, (w - 36) * (100 if done else part) / 100), 6), 3, 3)
+            y, bh = 110, 40
+        if done:
+            pill(p, 14, y, w - 28, bh, T("Chiudi"), c, dark, 15, r=10)
+            ctx.hit(14, y, w - 28, bh, "stop", 0)
+            return
+        bw = (w - 38) / 2
+        pill(p, 14, y, bw, bh, T("Riprendi" if paused else "Pausa"), c, dark, 15, r=10)
+        ctx.hit(14, y, bw, bh, "pause", 0)
+        pill(p, 24 + bw, y, bw, bh, T("Termina"), soft, px=15, r=10)
+        ctx.hit(24 + bw, y, bw, bh, "stop", 0)
+
+
+PHOTOS = (".jpg", ".jpeg", ".png", ".bmp", ".gif", ".webp")
+
+
+class Foto(Kind):
+    id, name = "foto", "Cornice di foto"
+    desc = "Le foto di una tua cartella, una dopo l'altra."
+    words = "immagini fotografie presentazione album cartella ricordi"
+    sizes, accent_name = ("s", "m", "l"), ""
+    options = [Opt("folder", "Cartella delle foto", "folder", ""),
+               Opt("every", "Cambia foto", "choice", "click", [("click", "Con un clic"), ("hour", "Ogni ora"), ("day", "Ogni giorno")])]
+
+    def defaults(self): return {**super().defaults(), "photo": "", "since": 0}
+
+    def size(self, o):
+        a = {"s": 180, "m": 280, "l": 420}[o["size"]]
+        return a, a
+
+    @staticmethod
+    def files(folder):
+        try:
+            with os.scandir(folder) as d:
+                return sorted((e.name for e in d if e.name.lower().endswith(PHOTOS) and e.is_file()), key=str.lower)
+        except OSError:
+            return []
+
+    def advance(self, o):
+        fs = self.files(o["folder"])
+        old = o["photo"].lower()
+        o["photo"] = next((f for f in fs if f.lower() > old), fs[0]) if fs else ""
+        o["since"] = time.time()
+
+    def refresh(self, o):
+        """Vero se la foto e' cambiata."""
+        if not o["folder"]:
+            return False
+        if not o["photo"] or not os.path.isfile(os.path.join(o["folder"], o["photo"])):
+            if time.time() - o.get("since", 0) < 20 and not o["photo"]:
+                return False
+            self.advance(o)
+            return True
+        a, b = datetime.fromtimestamp(o["since"]), datetime.now()
+        if o["every"] == "hour" and (b - a >= timedelta(hours=1)) or o["every"] == "day" and b.date() != a.date():
+            self.advance(o)
+            return True
+        return False
+
+    def click(self, act, o, st, app):
+        if o["every"] != "click":
+            return False
+        self.advance(o)
+        app.cfg.save()
+        return True
+
+    @staticmethod
+    def load(path, side):
+        r = QImageReader(path)
+        r.setAutoTransform(True)  # rispetta la rotazione salvata dal telefono
+        s = r.size()
+        if s.isValid() and max(s.width(), s.height()) > side * 2:
+            r.setScaledSize(s.scaled(side * 2, side * 2, Qt.KeepAspectRatioByExpanding))
+        return r.read()
+
+    def compose(self, img, side):
+        """La foto si vede sempre intera: se non e' quadrata, dietro c'e' la stessa foto sfocata."""
+        out = QImage(side, side, QImage.Format_ARGB32_Premultiplied)
+        out.fill(QColor("#101216"))
+        q = QPainter(out)
+        q.setRenderHint(QPainter.SmoothPixmapTransform)
+        iw, ih = img.width(), img.height()
+        fill = lambda im: (lambda k: QRectF((side - im.width() * k) / 2, (side - im.height() * k) / 2, im.width() * k, im.height() * k))(
+            max(side / im.width(), side / im.height()))
+        if max(iw, ih) / min(iw, ih) < 1.12:
+            q.drawImage(fill(img), img)
+        else:
+            tiny = img.scaled(14, 14, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
+            soft = tiny.scaled(90, 90, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
+            q.drawImage(fill(soft), soft)
+            q.fillRect(0, 0, side, side, QColor(0, 0, 0, 90))
+            z = img.scaled(side, side, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+            q.drawImage((side - z.width()) // 2, (side - z.height()) // 2, z)
+        q.end()
+        return out
+
+    def paint(self, p, o, ctx):
+        w, h = self.size(o)
+        card(p, w, h, o)
+        side = round(w * p.device().devicePixelRatioF() * (1 if not ctx.preview else 1))
+        clip = QPainterPath()
+        clip.addRoundedRect(QRectF(1, 1, w - 2, h - 2), 11, 11)
+        if ctx.preview and not o["folder"]:
+            p.save()
+            p.setClipPath(clip)
+            g = QLinearGradient(0, 0, 0, h)
+            g.setColorAt(0, QColor("#F7A35C"))
+            g.setColorAt(.6, QColor("#F5C99A"))
+            p.fillRect(QRectF(0, 0, w, h), g)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor("#FFF1D6"))
+            p.drawEllipse(QPointF(w * .66, h * .40), w * .11, w * .11)
+            for y, col, a, b in ((.58, "#8C5A86", .30, .46), (.72, "#4E3B70", .62, .60), (.86, "#241F47", .22, .74)):
+                q = QPainterPath(QPointF(0, h * y))
+                q.quadTo(w * a, h * (b - .1), w * .62, h * y)
+                q.quadTo(w * .82, h * (y - .14), w, h * (y - .02))
+                q.lineTo(w, h)
+                q.lineTo(0, h)
+                p.fillPath(q, QColor(col))
+            p.restore()
+            return
+        path = os.path.join(o["folder"], o["photo"]) if o["photo"] else ""
+        key = (path, side)
+        if ctx.state.get("key") != key:
+            img = self.load(path, side) if path else QImage()
+            ctx.state["key"], ctx.state["img"] = key, None if img.isNull() else self.compose(img, side)
+        img = ctx.state.get("img")
+        ctx.hit(0, 0, w, h, "next", 0)
+        if not img:
+            for i, s in enumerate(paragraph(13, 400, w - 32, T("Nessuna foto in questa cartella" if not o["photo"] else "Non riesco ad aprire questa foto"))):
+                text(p, 16, h / 2 - 20 + 19 * i, w - 32, 19, s, 13, color=DIM, align=C)
+            return
+        p.save()
+        p.setRenderHint(QPainter.SmoothPixmapTransform)
+        p.setClipPath(clip)
+        p.drawImage(QRectF(0, 0, w, h), img)
+        p.restore()
+
+
+class Musica(Kind):
+    id, name = "musica", "Musica"
+    desc = "La canzone che stai ascoltando, con i comandi per gestirla."
+    words = "canzone spotify artista copertina play pausa brano lettore audio"
+    accent, accent_name, sizes, source = "#FFFFFF", "", ("s", "m"), "media"
+
+    def size(self, o): return (190, 252) if o["size"] == "s" else (380, 156)
+
+    def click(self, act, o, st, app):
+        app.sources["media"].send(act[0])
+        return False
+
+    @staticmethod
+    def sign(p, cx, cy, what, k, color):
+        """Triangoli e barre dei comandi."""
+        p.setPen(QPen(color, 1.6 * k, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.setBrush(color)
+        tri = lambda x, s, r: p.drawPolygon([QPointF(x - .8 * r * s, cy - r), QPointF(x + .8 * r * s, cy), QPointF(x - .8 * r * s, cy + r)])
+        bar = lambda x, w, r: p.drawRect(QRectF(x - w / 2, cy - r, w, 2 * r))
+        if what == "play":
+            tri(cx + 1.5 * k, 1, 9 * k)
+        elif what == "pause":
+            bar(cx - 5 * k, 3.4 * k, 8.5 * k)
+            bar(cx + 5 * k, 3.4 * k, 8.5 * k)
+        elif what == "stop":
+            p.drawRect(QRectF(cx - 5.5 * k, cy - 5.5 * k, 11 * k, 11 * k))
+        else:
+            s = 1 if what == "next" else -1
+            tri(cx - 5.5 * k * s, s, 6 * k)
+            tri(cx + 4.5 * k * s, s, 6 * k)
+
+    def paint(self, p, o, ctx):
+        w, h = self.size(o)
+        card(p, w, h, o)
+        small = o["size"] == "s"
+        d = {"title": T("Titolo della canzone"), "artist": T("Artista"), "cover": None, "playing": True, "next": True, "prev": True,
+             "stop": True} if ctx.preview else ctx.source("media")
+        a = 112 if small else 124
+        x, y = ((w - a) / 2, 16) if small else (16, 16)
+        clip, img = QPainterPath(), None
+        clip.addRoundedRect(QRectF(x, y, a, a), 9, 9)
+        raw = d.get("cover") if d else None
+        if raw:
+            if ctx.state.get("raw") is not raw:
+                im = QImage.fromData(raw)
+                if not im.isNull():
+                    im = im.scaled(a * 3, a * 3, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
+                    im = im.copy((im.width() - a * 3) // 2, (im.height() - a * 3) // 2, a * 3, a * 3)
+                ctx.state["raw"], ctx.state["img"] = raw, im
+            img = ctx.state["img"]
+        if img and not img.isNull():
+            p.save()
+            p.setClipPath(clip)
+            p.setRenderHint(QPainter.SmoothPixmapTransform)
+            p.drawImage(QRectF(x, y, a, a), img)
+            p.restore()
+        else:
+            g = QLinearGradient(x, y, x + a, y + a)
+            g.setColorAt(0, QColor("#FF6FA5"))
+            g.setColorAt(1, QColor("#7A5CF0"))
+            p.fillPath(clip, g if d else QColor(255, 255, 255, 24))
+            cx, cy, k = x + a / 2, y + a / 2, a / 100
+            p.setPen(QPen(INK if d else DIM, 5 * k, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            p.setBrush(Qt.NoBrush)
+            p.drawPolyline([QPointF(cx - 11 * k, cy + 17 * k), QPointF(cx - 11 * k, cy - 18 * k), QPointF(cx + 17 * k, cy - 24 * k), QPointF(cx + 17 * k, cy + 11 * k)])
+            p.setPen(Qt.NoPen)
+            p.setBrush(INK if d else DIM)
+            p.drawEllipse(QPointF(cx - 17 * k, cy + 18 * k), 8 * k, 6.5 * k)
+            p.drawEllipse(QPointF(cx + 11 * k, cy + 12 * k), 8 * k, 6.5 * k)
+        tx, tw, al = (12, w - 24, C) if small else (x + a + 18, w - x - a - 34, L)
+        ty = 136 if small else 26
+        text(p, tx, ty, tw, 24, (d.get("title") or T("Senza titolo")) if d else T("Nessuna musica"), 16, 600, align=al)
+        text(p, tx, ty + 23, tw, 20, d.get("artist", "") if d else T("Avvia una canzone"), 13, color=DIM, align=al)
+        cy = 212 if small else 108
+        n = 4
+        step = (w - 24) / n if small else tw / n
+        x0 = 12 if small else tx
+        for i, (what, on) in enumerate((("prev", "prev"), ("play", None), ("next", "next"), ("stop", "stop"))):
+            act = bool(d) and (on is None or d.get(on, False))
+            cx = x0 + step * (i + .5)
+            if what == "play":
+                p.setPen(Qt.NoPen)
+                p.setBrush(INK if act else FAINT)
+                p.drawEllipse(QPointF(cx, cy), 21, 21)
+                self.sign(p, cx, cy, "pause" if d and d.get("playing") else "play", .95, QColor("#17191D") if act else DIM)
+            else:
+                self.sign(p, cx, cy, what, 1.05, INK if act else QColor(255, 255, 255, 70))
+            if act:
+                ctx.hit(cx - step / 2, cy - 23, step, 46, "toggle" if what == "play" else what, 0)
+
+
+def gb(v):
+    v /= 2**30
+    s, u = (f"{v / 1024:.2f}", "TB") if v >= 1000 else (f"{v:.0f}" if v >= 10 else f"{v:.1f}", "GB")
+    return (s if i18n.lang() == "en" else s.replace(".", ",")) + " " + u
+
+
+class Dischi(Kind):
+    id, name = "dischi", "Dischi"
+    desc = "Lo spazio libero su ogni disco del computer."
+    words = "disco spazio libero occupato memoria ssd hard disk archiviazione"
+    accent, sizes, source, wheel = "#4CA3FF", ("s", "m"), "disks", True
+    options = [Opt("used", "Mostra lo spazio occupato", "bool", False)]
+    rows = {"s": 2, "m": 4}
+
+    def size(self, o): return (230, 158) if o["size"] == "s" else (320, 262)
+
+    def scroll(self, st, step):
+        a = st.get("top", 0)
+        st["top"] = max(0, min(st.get("max", 0), a + step))
+        return st["top"] != a
+
+    def paint(self, p, o, ctx):
+        w, h = self.size(o)
+        card(p, w, h, o)
+        text(p, 18, 13, w - 36, 20, T("Dischi"), 14, 600)
+        T1, G = 2**40, 2**30
+        ds = [{"id": "C:", "name": "Windows", "total": 476 * G, "free": 187 * G, "used": 289 * G},
+              {"id": "D:", "name": T("Archivio"), "total": 1.82 * T1, "free": 1.24 * T1, "used": .58 * T1}] if ctx.preview else ctx.source("disks")
+        if not ds:
+            text(p, 18, 42, w - 36, 22, T("Cerco i dischi…"), 13, color=DIM)
+            return
+        n = self.rows[o["size"]]
+        ctx.state["max"] = max(0, len(ds) - n)
+        first = ctx.state["top"] = min(ctx.state.get("top", 0), ctx.state["max"])
+        for i, d in enumerate(ds[first:first + n]):
+            y = 40 + 54 * i
+            full = d["used"] / d["total"]
+            nm = f"{d['name']} ({d['id']})" if d["name"] else d["id"]
+            free = f"{gb(d['free'])} {T('liberi')}"
+            text(p, 18, y, w - 36, 18, nm, 13, 600)
+            p.setPen(Qt.NoPen)
+            p.setBrush(FAINT)
+            p.drawRoundedRect(QRectF(18, y + 20, w - 36, 7), 3.5, 3.5)
+            p.setBrush(RED if full >= .9 else QColor(o["accent"]))
+            p.drawRoundedRect(QRectF(18, y + 20, max(7, (w - 36) * full), 7), 3.5, 3.5)
+            text(p, 18, y + 29, w - 36, 17, free, 12, color=DIM)
+            if o["used"]:
+                text(p, 18, y + 29, w - 36, 17, f"{gb(d['used'])} {T('usati' if o['size'] == 's' else 'occupati')}", 12, color=DIM, align=R)
+        scrollbar(p, w - 8, 42, h - 56, n, len(ds), first)
+
+
+class Volume(Kind):
+    id, name = "volume", "Mixer volume"
+    desc = "Il volume di ogni applicazione aperta, sempre a portata di mano."
+    words = "audio suono app applicazioni muto cursore altoparlante"
+    accent, sizes, source, wheel = "#4CA3FF", ("m", "l"), "mixer", True
+    rows = {"m": 4, "l": 8}
+
+    def size(self, o): return (340, 246) if o["size"] == "m" else (340, 438)
+
+    scroll = Dischi.scroll
+
+    def click(self, act, o, st, app):
+        k, x = act[1]
+        app.sources["mixer"].send("mute", k, x)
+        st.setdefault("mine", {})[k] = (time.time(), None, x)
+        return True
+
+    def slide(self, act, frac, o, st, app):
+        k = act[1]
+        app.sources["mixer"].send("vol", k, frac)
+        st.setdefault("mine", {})[k] = (time.time(), frac, False)
+
+    def paint(self, p, o, ctx):
+        w, h = self.size(o)
+        card(p, w, h, o)
+        c = QColor(o["accent"])
+        text(p, 18, 13, w - 36, 20, T("Mixer volume"), 14, 600)
+        apps = [{"id": n, "exe": "", "name": n, "vol": v, "mute": m} for n, v, m in
+                (("Spotify", .72, False), ("Google Chrome", .45, False), (T("Suoni di sistema"), .30, False), ("Discord", .85, True))
+                ] if ctx.preview else ctx.source("mixer")
+        if not apps:
+            text(p, 18, 42, w - 36, 22, T("Nessuna app sta usando l'audio"), 13, color=DIM)
+            return
+        n = self.rows[o["size"]]
+        ctx.state["max"] = max(0, len(apps) - n)
+        first = ctx.state["top"] = min(ctx.state.get("top", 0), ctx.state["max"])
+        mine = ctx.state.get("mine", {})
+        for i, a in enumerate(apps[first:first + n]):
+            y = 42 + 48 * i
+            vol, mute = a["vol"], a["mute"]
+            t, v, m = mine.get(a["id"], (0, None, None))
+            if time.time() - t < 1.6:  # appena mosso: il valore letto da Windows arriva dopo
+                vol, mute = vol if v is None else v, m
+            pic = ctx.icon(a["exe"])
+            if pic:
+                p.drawPixmap(QRectF(18, y + 6, 28, 28), pic, QRectF(pic.rect()))
+            else:
+                pill(p, 18, y + 6, 28, 28, (a["name"] or "W")[0].upper(), QColor(255, 255, 255, 34), px=14, r=7)
+            text(p, 56, y, w - 150, 18, a["name"] or T("Suoni di sistema"), 13, 500)
+            text(p, w - 98, y, 44, 18, T("Muto") if mute else f"{round(vol * 100)}%", 12, color=DIM, align=R)
+            x0, x1 = 56, w - 54
+            p.setPen(Qt.NoPen)
+            p.setBrush(FAINT)
+            p.drawRoundedRect(QRectF(x0, y + 26, x1 - x0, 5), 2.5, 2.5)
+            col = QColor(255, 255, 255, 90) if mute else c
+            q = x0 + (x1 - x0) * vol
+            p.setBrush(col)
+            p.drawRoundedRect(QRectF(x0, y + 26, max(5, q - x0), 5), 2.5, 2.5)
+            p.setBrush(QColor("#9AA1AD") if mute else INK)
+            p.drawEllipse(QPointF(q, y + 28.5), 7, 7)
+            ctx.hit(x0, y + 17, x1 - x0, 24, "slide", a["id"])
+            self.speaker(p, w - 38, y + 20, mute)
+            ctx.hit(w - 48, y + 4, 38, 36, "mute", (a["id"], not mute))
+        scrollbar(p, w - 7, 42, h - 56, n, len(apps), first)
+
+    @staticmethod
+    def speaker(p, x, y, mute):
+        col = RED if mute else DIM
+        p.setPen(Qt.NoPen)
+        p.setBrush(col)
+        p.drawPolygon([QPointF(x, y - 3), QPointF(x + 4, y - 3), QPointF(x + 9, y - 7), QPointF(x + 9, y + 7), QPointF(x + 4, y + 3), QPointF(x, y + 3)])
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(col, 1.8, Qt.SolidLine, Qt.RoundCap))
+        if mute:
+            p.drawLine(QPointF(x + 13, y - 3.5), QPointF(x + 20, y + 3.5))
+            p.drawLine(QPointF(x + 20, y - 3.5), QPointF(x + 13, y + 3.5))
+        else:
+            p.drawArc(QRectF(x + 6, y - 4.5, 9, 9), -55 * 16, 110 * 16)
+            p.drawArc(QRectF(x + 5, y - 8.5, 17, 17), -55 * 16, 110 * 16)
+
+
+KINDS = {k.id: k for k in (Meteo(), Orologio(), Calendario(), Note(), Timer(), Foto(), Musica(), Volume(), Cpu(), CpuRam(), Rete(),
+                           Dischi(), Batteria())}
 
 
 class Ctx:
-    def __init__(self, system=None, weather=None, state=None, preview=False):
-        self.system, self.weather, self.state, self.preview = system, weather, state or {}, preview
+    """Tutto quello che serve per disegnare: dati, stato del widget e zone cliccabili."""
+
+    def __init__(self, app=None, state=None, preview=False):
+        self.app, self.preview = app, preview
+        self.state = {} if state is None else state
+        self.system, self.weather = (app.system, app.weather) if app else (None, None)
+        self.hits = []
+
+    def hit(self, x, y, w, h, what, arg):
+        self.hits.append((QRectF(x, y, w, h), (what, arg)))
+
+    def source(self, name): return self.app.sources[name].data
+
+    def icon(self, exe): return self.app.icon(exe) if self.app and exe else None
