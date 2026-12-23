@@ -1745,10 +1745,16 @@ def selftest(qt, out):
         QTimer.singleShot(15000, step4)
 
     def step4():
-        if app.updater.state == "checking" or log[-1] == "FINITO":
+        if app.updater.state == "checking" or log[-1].startswith(("FINITO", "NON FUNZIONA")):
             return
         log.append(f"aggiornamenti={app.updater.state} {app.updater.version}")
-        log.append("FINITO")
+        clips = [a.get("text") for a in app.sources["clips"].data]
+        bad = []
+        if WIN:
+            bad = [n for n, ok in (("app", len(app.all_apps()) > 5), ("icone", sum(v is not None for v in app.app_icons.values()) > 5),
+                                   ("appunti", "Primo testo copiato" in clips and "password-segreta" not in clips),
+                                   ("dispositivi", not app.sources["devices"].error), ("meteo", app.weather.get(CITY)[0])) if not ok]
+        log.append(f"NON FUNZIONA: {bad}" if bad else "FINITO")
         with open(f"{out}/esito.txt", "w", encoding="utf-8") as f:
             f.write("\n".join(log) + "\n")
         QApplication.clipboard().clear()  # la password finta della prova non deve sopravvivere al programma
