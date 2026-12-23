@@ -1,5 +1,5 @@
 """Window Widget - configurazione, dati di sistema, meteo e funzioni di Windows."""
-import hashlib, json, math, os, struct, subprocess, sys, tempfile, threading, time, urllib.parse, urllib.request, uuid, wave
+import hashlib, json, math, os, shutil, struct, subprocess, sys, tempfile, threading, time, urllib.parse, urllib.request, uuid, wave
 from collections import deque
 
 import psutil
@@ -373,6 +373,52 @@ def set_autostart(on):
                     pass
     except OSError:
         pass
+
+
+# ---------- disinstallazione ----------
+APPS = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\WindowWidget"
+
+
+def register_app():
+    """Fa comparire il programma in Impostazioni di Windows > App installate, con il suo «Disinstalla»."""
+    if not (WIN and getattr(sys, "frozen", False)):
+        return
+    import winreg
+    exe = sys.executable
+    try:
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, APPS) as k:
+            for n, v in (("DisplayName", APP), ("DisplayVersion", VERSION), ("Publisher", "Smart Web Tools"), ("DisplayIcon", exe),
+                         ("InstallLocation", os.path.dirname(exe)), ("URLInfoAbout", "https://smartwebtools.dev/software/"),
+                         ("UninstallString", f'"{exe}" --uninstall'), ("QuietUninstallString", f'"{exe}" --uninstall --yes')):
+                winreg.SetValueEx(k, n, 0, winreg.REG_SZ, v)
+            for n, v in (("NoModify", 1), ("NoRepair", 1), ("EstimatedSize", os.path.getsize(exe) // 1024)):
+                winreg.SetValueEx(k, n, 0, winreg.REG_DWORD, v)
+    except OSError:
+        pass
+
+
+def remove_all(cfg):
+    """Toglie avvio automatico, voce in App installate, impostazioni e il programma stesso. Nient'altro."""
+    set_autostart(False)
+    cfg.save = lambda: None  # da qui in poi non si riscrive piu' niente
+    folder = os.path.dirname(cfg.path)
+    if os.path.basename(folder) == "WindowWidget":
+        shutil.rmtree(folder, ignore_errors=True)
+    try:
+        os.remove(os.path.join(tempfile.gettempdir(), "WindowWidget-timer.wav"))
+    except OSError:
+        pass
+    if not (WIN and getattr(sys, "frozen", False)):
+        return
+    import winreg
+    try:
+        winreg.DeleteKey(winreg.HKEY_CURRENT_USER, APPS)
+    except OSError:
+        pass
+    # un programma aperto non puo' cancellarsi: lo fa Windows appena si e' chiuso
+    env = {**os.environ, "WW_EXE": sys.executable}
+    subprocess.Popen('cmd /d /c for /l %i in (1,1,60) do @if exist "%WW_EXE%" (ping -n 2 127.0.0.1 >nul & del /f /q "%WW_EXE%" "%WW_EXE%.old" 2>nul)',
+                     env=env, cwd=tempfile.gettempdir(), creationflags=0x08000000, close_fds=True)
 
 
 if WIN:

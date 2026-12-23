@@ -12,7 +12,7 @@ from i18n import T
 INK, DIM, FAINT = QColor("#FFFFFF"), QColor(255, 255, 255, 165), QColor(255, 255, 255, 34)
 RED = QColor("#E5343F")
 ACCENTS = ["#4CA3FF", "#3DD6C6", "#5BD66F", "#F5C542", "#FF8A4C", "#FF6FA5", "#A78BFA", "#E6E9EF"]
-FAMILY = ["Segoe UI Variable Display", "Segoe UI", "Inter", "Open Sans"]
+FAMILY = ["Segoe UI", "Inter", "Open Sans"]
 L, C, R = Qt.AlignLeft | Qt.AlignVCenter, Qt.AlignCenter, Qt.AlignRight | Qt.AlignVCenter
 
 

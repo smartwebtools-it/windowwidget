@@ -16,7 +16,7 @@ from widgets import ACCENTS, KINDS, PALETTE, Ctx, font
 
 BLUE = "#2F7DF6"
 CSS = """
-* { font-family: "Segoe UI Variable Text", "Segoe UI", "Inter", "Open Sans"; font-size: 14px; color: #FFFFFF; }
+* { font-family: "Segoe UI", "Inter", "Open Sans"; font-size: 14px; color: #FFFFFF; }
 QWidget#root, QDialog, QStackedWidget, QScrollArea, QWidget#page { background: #17191D; border: none; }
 QLabel { background: transparent; }
 QLabel#h1 { font-size: 30px; font-weight: 600; }
@@ -36,6 +36,8 @@ QPushButton#blue { background: #2F7DF6; font-weight: 600; }
 QPushButton#blue:hover { background: #4A8FF8; }
 QPushButton#blue:pressed { background: #2467CE; }
 QPushButton#blue:disabled { background: #2A3345; color: #808999; }
+QPushButton#red { background: #C42B37; font-weight: 600; }
+QPushButton#red:hover { background: #D83A46; }
 QPushButton#flat { background: transparent; color: #C9CED8; }
 QPushButton#flat:hover { background: #2A2E36; }
 QPushButton#nav { background: transparent; color: #A9AFBA; padding: 9px 14px; }
@@ -231,7 +233,7 @@ class DesktopWidget(QWidget):
             e.setMaxLength(400)
             e.setContextMenuPolicy(Qt.NoContextMenu)
             e.setStyleSheet('QLineEdit { background: rgba(255,255,255,20); border: 1px solid rgba(255,255,255,40); border-radius: 6px; '
-                            'padding: 0 10px; color: white; font-family: "Segoe UI Variable Text","Segoe UI","Inter"; font-size: 14px; } '
+                            'padding: 0 10px; color: white; font-family: "Segoe UI","Inter"; font-size: 14px; } '
                             'QLineEdit:focus { border: 1px solid #4A8FF8; }')
             e.returnPressed.connect(self.write)
             self.words()
@@ -755,6 +757,14 @@ class EditDialog(Dialog):
         self.app.remove(self.conf["id"])
 
 
+class UninstallDialog(Dialog):
+    def __init__(self):
+        super().__init__(T("Disinstallare Window Widget?"), 460)
+        self.v.addWidget(label(T("Verranno tolti i widget dal desktop, le note, le impostazioni e il programma. Le tue foto non vengono toccate."), "lead", True))
+        self.buttons(T("Disinstalla"), self.accept)
+        self.ok.setObjectName("red")
+
+
 def dark_title(w):
     if WIN:
         import ctypes
@@ -866,6 +876,7 @@ class Main(QWidget):
         go = button(T("Continua"), "blue", self.app.welcomed)
         go.setMinimumWidth(160)
         foot.addWidget(go)
+        QTimer.singleShot(0, go, go.setFocus)
         outer.addLayout(foot)
         self.lay.addWidget(w)
 
@@ -1024,7 +1035,8 @@ class Main(QWidget):
                  Switch(d["locked"], self.app.set_locked, T("Blocca le posizioni"))),
                 ("Aggiornamenti", {"latest": "Hai già l'ultima versione.", "checking": "Controllo…", "error": "Connessione assente. Controlla internet e riprova."}.get(
                     self.app.updater.state, "Controlla se c'è una versione nuova."), button(T("Controlla"), "", self.app.updater.check)),
-                ("Schermata di benvenuto", "Rivedi la spiegazione iniziale.", button(T("Apri"), "", self.app.show_welcome))):
+                ("Schermata di benvenuto", "Rivedi la spiegazione iniziale.", button(T("Apri"), "", self.app.show_welcome)),
+                ("Disinstalla Window Widget", "Toglie il programma e tutto quello che ha salvato.", button(T("Disinstalla"), "", self.app.uninstall))):
             f = QFrame(objectName="card")
             h = QHBoxLayout(f)
             h.setContentsMargins(18, 14, 18, 14)
@@ -1088,10 +1100,22 @@ class App:
         self.tray.show()
         core.set_autostart(cfg.data["autostart"])
         core.clean_old()
+        if "--selftest" not in sys.argv:
+            core.register_app()
         self.main = Main(self)
         self.updater.begin()
         if show or not cfg.data["welcomed"]:
             self.open()
+
+    def uninstall(self, sure=False):
+        if not sure:
+            d = UninstallDialog()
+            d.setWindowModality(Qt.ApplicationModal)
+            QTimer.singleShot(0, d.activateWindow)
+            if d.exec() != QDialog.Accepted:
+                return
+        core.remove_all(self.cfg)
+        self.quit()
 
     # aggiornamenti
     def news(self):
@@ -1358,6 +1382,15 @@ def selftest(qt, out):
 
     def step2():
         app.main.grab().save(f"{out}/2-galleria.png")
+        pm = QPixmap(440, 5 * 156)
+        pm.fill(QColor("#101216"))
+        p = QPainter(pm)
+        k = KINDS["orologio"]
+        for i in range(5):  # i cinque spessori
+            k.paint(p, {**k.defaults(), "size": "l", "date": False, "thick": i + 1}, Ctx(preview=True))
+            p.translate(0, 156)
+        p.end()
+        pm.save(f"{out}/spessori.png")
         for w in app.live.values():
             w.grab().save(f"{out}/widget-{w.kind.id}-{w.o.get('size', '')}.png")
             log.append(f"{w.kind.id} {w.o.get('size', '')} visibile={w.isVisible()}")
@@ -1431,10 +1464,18 @@ def main():
             break
         s.abort()
         time.sleep(.3)
-    if busy:  # gia' aperto: mostra la finestra di quello
+    remove = "--uninstall" in sys.argv
+    if busy:  # gia' aperto: se ne occupa quello
         if "--background" not in sys.argv:
-            s.write(b"open")
+            s.write(b"remove-yes" if remove and "--yes" in sys.argv else b"remove" if remove else b"open")
             s.waitForBytesWritten(500)
+            s.waitForDisconnected(1000)
+        return 0
+    if remove:
+        cfg = Config()
+        i18n.set_lang(cfg.data.get("lang"))
+        if "--yes" in sys.argv or UninstallDialog().exec() == QDialog.Accepted:
+            core.remove_all(cfg)
         return 0
     QLocalServer.removeServer(name)
     server = QLocalServer()
@@ -1443,7 +1484,12 @@ def main():
 
     def incoming():
         c = server.nextPendingConnection()
-        c.readyRead.connect(lambda: app.open())
+
+        def read():
+            what = bytes(c.readAll().data())
+            c.disconnectFromServer()
+            QTimer.singleShot(0, (lambda: app.uninstall(what == b"remove-yes")) if what.startswith(b"remove") else app.open)
+        c.readyRead.connect(read)
         c.disconnected.connect(c.deleteLater)
     server.newConnection.connect(incoming)
     return qt.exec()

@@ -63,12 +63,33 @@ jobs:
           mkdir agg | Out-Null
           Copy-Item dist\WindowWidget.exe agg\WindowWidget.exe
           Copy-Item dist\WindowWidget.exe agg\nuovo.exe
+          Add-Content agg\nuovo.exe -Value 'nuovo' -NoNewline
+          $nuovo = (Get-FileHash agg\nuovo.exe).Hash
           $d = (Resolve-Path agg).Path
           Start-Process agg\WindowWidget.exe -ArgumentList '--swaptest',"$d\nuovo.exe","$d\prova"
           for ($i = 0; $i -lt 120 -and -not (Test-Path agg\prova\esito.txt); $i++) { Start-Sleep 1 }
           Get-ChildItem agg | Format-Table Name, Length
-          if (-not (Test-Path agg\prova\esito.txt) -or -not (Test-Path agg\WindowWidget.exe.old) -or (Test-Path agg\nuovo.exe)) { exit 1 }
+          if (-not (Test-Path agg\prova\esito.txt) -or (Test-Path agg\nuovo.exe) -or (Get-FileHash agg\WindowWidget.exe).Hash -ne $nuovo) { exit 1 }
           Write-Host 'Aggiornamento riuscito'
+      - name: Prova la disinstallazione
+        shell: pwsh
+        run: |
+          mkdir "dis & prova" | Out-Null
+          $exe = "$pwd\dis & prova\WindowWidget.exe"
+          Copy-Item dist\WindowWidget.exe $exe
+          $un = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\WindowWidget'
+          $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+          Start-Process $exe -ArgumentList '--background'
+          for ($i = 0; $i -lt 40 -and -not (Test-Path $un); $i++) { Start-Sleep 1 }
+          Get-ItemProperty $un | Format-List DisplayName, DisplayVersion, Publisher, UninstallString
+          if (-not (Get-ItemProperty $run).WindowWidget) { Write-Host 'Manca avvio automatico'; exit 1 }
+          Start-Sleep 3
+          Start-Process $exe -ArgumentList '--uninstall','--yes'
+          for ($i = 0; $i -lt 60 -and (Test-Path $exe); $i++) { Start-Sleep 1 }
+          $r = @{ programma = Test-Path $exe; voce = Test-Path $un; avvio = [bool](Get-ItemProperty $run).WindowWidget; impostazioni = Test-Path "$env:APPDATA\WindowWidget"; aperto = [bool](Get-Process WindowWidget -ErrorAction SilentlyContinue) }
+          $r | Format-Table; if ($r.Values -contains $true) { exit 1 }
+          Write-Host 'Disinstallazione riuscita'
+          exit 0
       - uses: actions/upload-artifact@v4
         if: always()
         with:

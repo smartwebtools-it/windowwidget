@@ -161,6 +161,15 @@ TEXTS = {
     "Controllo…": ("Checking…", "Vérification…", "Comprobando…", "Wird geprüft…"),
     "Hai già l'ultima versione.": ("You already have the latest version.", "Vous avez déjà la dernière version.", "Ya tienes la última versión.", "Du hast bereits die neueste Version."),
     "Controlla se c'è una versione nuova.": ("Check for a new version.", "Vérifier s’il existe une nouvelle version.", "Comprueba si hay una versión nueva.", "Nach einer neuen Version suchen."),
+    "Disinstalla": ("Uninstall", "Désinstaller", "Desinstalar", "Deinstallieren"),
+    "Disinstalla Window Widget": ("Uninstall Window Widget", "Désinstaller Window Widget", "Desinstalar Window Widget", "Window Widget deinstallieren"),
+    "Disinstallare Window Widget?": ("Uninstall Window Widget?", "Désinstaller Window Widget ?", "¿Desinstalar Window Widget?", "Window Widget deinstallieren?"),
+    "Toglie il programma e tutto quello che ha salvato.": ("Removes the program and everything it saved.", "Supprime le programme et tout ce qu’il a enregistré.", "Quita el programa y todo lo que ha guardado.", "Entfernt das Programm und alles, was es gespeichert hat."),
+    "Verranno tolti i widget dal desktop, le note, le impostazioni e il programma. Le tue foto non vengono toccate.": (
+        "This removes the desktop widgets, notes, settings and the program. Your photos are not touched.",
+        "Les widgets du bureau, les notes, les paramètres et le programme seront supprimés. Vos photos ne sont pas touchées.",
+        "Se quitarán los widgets del escritorio, las notas, los ajustes y el programa. Tus fotos no se tocan.",
+        "Desktop-Widgets, Notizen, Einstellungen und das Programm werden entfernt. Deine Fotos bleiben unberührt."),
     # parole di ricerca
     "tempo temperatura previsioni pioggia sole neve gradi città vento umidità": (
         "temperature forecast rain sun snow degrees city wind humidity",

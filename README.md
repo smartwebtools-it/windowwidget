@@ -12,6 +12,9 @@ Un progetto di [Smart Web Tools](https://smartwebtools.dev).
 
 Il programma non è firmato, quindi Windows può mostrare un avviso alla prima apertura.
 
+## Disinstallare
+Da Windows: Impostazioni, App, App installate, Window Widget, Disinstalla. Oppure dalle impostazioni del programma.
+
 ## Privacy
 Le impostazioni restano sul PC, in `%APPDATA%\WindowWidget`. Il programma si collega a internet solo per due cose:
 il meteo (la città cercata e le sue coordinate vanno a [Open-Meteo](https://open-meteo.com)) e il controllo degli aggiornamenti su GitHub, una volta al giorno.
