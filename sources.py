@@ -2,7 +2,8 @@
 import os, queue, threading, time
 
 import psutil
-from PySide6.QtCore import QObject, Qt, Signal
+from PySide6.QtCore import QObject, Qt, QTimer, Signal
+from PySide6.QtGui import QGuiApplication
 
 from core import WIN
 
@@ -87,6 +88,75 @@ class Disks(Source):
                                 "total": u.total, "free": u.free, "used": u.total - u.free})
             self.push(out)
             self.wait(10)
+
+
+# ---------- batterie dei dispositivi ----------
+class Devices(Source):
+    def run(self):
+        from shell import bluetooth_batteries
+        while self.alive():
+            self.push(bluetooth_batteries())
+            self.wait(20)
+
+
+# ---------- appunti ----------
+class Clips(QObject):
+    """Le ultime cose copiate. Restano solo in memoria: niente su disco, e spariscono chiudendo il programma."""
+    changed = Signal()
+    MAX = 40
+    SECRET = ("ExcludeClipboardContentFromMonitorProcessing", "Clipboard Viewer Ignore")
+
+    def __init__(self):
+        super().__init__()
+        self.data, self.error, self.on, self.paused, self.board = [], "", False, False, None
+        self.later = QTimer(self, singleShot=True, interval=120)  # chi ha copiato deve prima finire
+        self.later.timeout.connect(self.read)
+
+    def want(self, on):
+        if on and not self.on:
+            self.board = QGuiApplication.clipboard()
+            self.board.dataChanged.connect(self.later.start)
+        elif not on and self.on:
+            self.board.dataChanged.disconnect(self.later.start)
+            self.data = []
+        self.on = on
+
+    def secret(self, m):
+        """I gestori di password segnano cosi' quello che non va conservato."""
+        for f in m.formats():
+            if any(x in f for x in self.SECRET):
+                return True
+            if "CanIncludeInClipboardHistory" in f and not any(bytes(m.data(f).data())[:4]):
+                return True
+        if WIN:
+            import ctypes
+            u = ctypes.windll.user32
+            return any(u.IsClipboardFormatAvailable(u.RegisterClipboardFormatW(x)) for x in self.SECRET)
+        return False
+
+    def read(self):
+        if self.paused or not self.on:
+            return
+        m = self.board.mimeData()
+        if not m or self.secret(m):
+            return
+        if m.hasText() and m.text().strip():
+            new = {"text": m.text()[:200000]}
+        elif m.hasImage():
+            im = self.board.image()
+            if im.isNull():
+                return
+            new = {"image": im, "small": im.scaled(160, 90, Qt.KeepAspectRatio, Qt.SmoothTransformation), "size": (im.width(), im.height())}
+        else:
+            return
+        same = lambda a: a["text"] == new["text"] if "text" in a and "text" in new else "image" in a and "image" in new and a["image"] == new["image"]
+        self.data = [new] + [a for a in self.data if not same(a)]
+        images = [a for a in self.data if "image" in a][8:]  # le immagini pesano: solo le ultime otto
+        self.data = [a for a in self.data if not any(a is b for b in images)][:self.MAX]
+        self.changed.emit()
+
+    def copy(self, a):
+        self.board.setText(a["text"]) if "text" in a else self.board.setImage(a["image"])
 
 
 # ---------- musica (i controlli multimediali di Windows: Spotify, browser, lettori...) ----------

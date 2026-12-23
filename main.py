@@ -1,17 +1,17 @@
 """Window Widget - finestra, widget sul desktop, icona vicino all'orologio."""
 import os, sys, tempfile, threading, time
 
-from PySide6.QtCore import QEvent, QFileInfo, QPoint, QPointF, QRect, QRectF, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import QEvent, QFileInfo, QMimeData, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QAction, QActionGroup, QColor, QDesktopServices, QIcon, QImage, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import (QAbstractButton, QApplication, QButtonGroup, QColorDialog, QDialog, QFileDialog, QFileIconProvider, QFrame, QGridLayout,
-                               QHBoxLayout, QLabel, QLayout, QLineEdit, QMenu, QPushButton, QScrollArea, QSlider,
+                               QHBoxLayout, QLabel, QLayout, QLineEdit, QListWidget, QListWidgetItem, QMenu, QPushButton, QScrollArea, QSlider,
                                QSpinBox, QStackedWidget, QSystemTrayIcon, QVBoxLayout, QWidget)
 
-import core, i18n
+import core, i18n, shell
 from core import APP, WIN, Config, System, Updater, Weather
 from i18n import T
-from sources import Disks, Media, Mixer
+from sources import Clips, Devices, Disks, Media, Mixer
 from widgets import ACCENTS, KINDS, PALETTE, Ctx, font
 
 BLUE = "#2F7DF6"
@@ -53,6 +53,14 @@ QLineEdit:focus { border: 1px solid #4A8FF8; }
 QSpinBox { background: #202329; border: 1px solid #3A3F49; border-radius: 6px; padding: 0 4px; font-size: 22px; font-weight: 600; }
 QSpinBox:focus { border: 1px solid #4A8FF8; }
 QFrame#news { background: #1B3764; border-radius: 10px; }
+QLineEdit#big { border-radius: 10px; padding: 14px 16px; font-size: 18px; border: 2px solid #3A3F49; }
+QLineEdit#big:focus { border: 2px solid #4A8FF8; }
+QListWidget { background: #1C1F24; border: 1px solid #2D3139; border-radius: 8px; padding: 4px; outline: none; }
+QListWidget::item { padding: 6px 8px; border-radius: 5px; color: #FFFFFF; }
+QListWidget::item:hover { background: #2A2E36; }
+QListWidget::item:selected { background: #2A2E36; }
+QListWidget::indicator { width: 16px; height: 16px; border-radius: 4px; border: 2px solid #6B7280; background: transparent; }
+QListWidget::indicator:checked { background: #2F7DF6; border: 2px solid #9CC4FF; }
 QMenu { background: #24272E; border: 1px solid #3A3F49; padding: 6px; }
 QMenu::item { padding: 8px 28px 8px 26px; border-radius: 4px; }
 QMenu::item:selected { background: #353A45; }
@@ -90,6 +98,18 @@ def logo(size):
     pm.fill(Qt.transparent)
     p = QPainter(pm)
     paint_logo(p, size)
+    p.end()
+    return pm
+
+
+def lens():
+    pm = QPixmap(64, 64)
+    pm.fill(Qt.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.Antialiasing)
+    p.setPen(QPen(QColor("#C9CED8"), 6, Qt.SolidLine, Qt.RoundCap))
+    p.drawEllipse(QRectF(10, 10, 32, 32))
+    p.drawLine(QPointF(39, 39), QPointF(54, 54))
     p.end()
     return pm
 
@@ -189,14 +209,16 @@ class Segments(QWidget):
         h = QHBoxLayout(self)
         h.setContentsMargins(0, 0, 0, 0)
         h.setSpacing(6)
-        g = QButtonGroup(self)
+        g, self.bs = QButtonGroup(self), {}
         for v, s in choices:
-            b = button(T(s), "seg")
+            b = self.bs[v] = button(T(s), "seg")
             b.setCheckable(True)
             b.setChecked(v == value)
             b.clicked.connect(lambda _=False, v=v: slot(v))
             g.addButton(b)
             h.addWidget(b)
+
+    def pick(self, v): self.bs[v].click()
 
 
 class LangButton(QPushButton):
@@ -227,6 +249,7 @@ class DesktopWidget(QWidget):
         self.setAttribute(Qt.WA_ShowWithoutActivating)
         self.setWindowTitle(APP)
         self.ctx = Ctx(app, self.state)
+        self.setAcceptDrops(kind.id == "app")
         self.edit = None
         if kind.keyboard:
             e = self.edit = QLineEdit(self)
@@ -349,13 +372,39 @@ class DesktopWidget(QWidget):
         if not self.raised and not (self.edit and self.isActiveWindow()):
             self.sink()
 
+    def dragEnterEvent(self, e):
+        if any(u.isLocalFile() for u in e.mimeData().urls()):
+            e.setDropAction(Qt.LinkAction)
+            e.accept()
+
+    dragMoveEvent = dragEnterEvent
+
+    def dropEvent(self, e):
+        """Un programma, un file o un collegamento trascinato dentro App rapide."""
+        have = {a["id"].lower() for a in self.o["apps"]}
+        for u in e.mimeData().urls():
+            f = os.path.normpath(u.toLocalFile()) if u.isLocalFile() else ""
+            if f and f.lower() not in have and len(self.o["apps"]) < self.kind.room(self.o):
+                self.o["apps"] = self.o["apps"] + [{"id": f, "name": os.path.splitext(os.path.basename(f))[0] or f, "file": True}]
+        e.setDropAction(Qt.LinkAction)
+        e.accept()
+        self.app.relayout(self.o)
+
     def contextMenuEvent(self, e):
         m = QMenu()
         m.setStyleSheet(CSS)
+        t = self.target(QPointF(e.pos()))
+        extra, only = self.kind.menu(t and t[1], self.o, self.state, self.app)
+        for name, slot in extra:
+            m.addAction(name, slot)
+        if only:
+            m.exec(e.globalPos())
+            return
         m.addAction(T("Impostazioni"), lambda: self.app.edit(self.conf["id"]))
         m.addAction(T("Rimuovi"), lambda: self.app.remove(self.conf["id"]))
         m.addSeparator()
         m.addAction(T("Apri Window Widget"), self.app.open)
+        m.addAction(T("Verifica aggiornamenti"), self.app.check_updates)
         m.exec(e.globalPos())
 
 
@@ -514,11 +563,151 @@ class FolderPick(QWidget):
             self.chosen.emit(d)
 
 
+def too_many(o):
+    n = KINDS["app"].room(o)
+    return f"{T('In questa dimensione ci stanno solo le prime')} {n}." if len(o["apps"]) > n else ""
+
+
+class Cols(QWidget):
+    """Quante app per riga: 4, 6 o 8 al massimo, secondo la dimensione."""
+
+    def __init__(self, o, slot):
+        super().__init__()
+        h = QHBoxLayout(self)
+        h.setContentsMargins(0, 0, 0, 0)
+        h.setSpacing(12)
+        self.s = QSlider(Qt.Horizontal, minimum=1)
+        self.s.setFixedSize(200, 26)
+        self.s.setAccessibleName(T("App per riga"))
+        self.n = label("", "h3")
+        self.n.setFixedWidth(16)
+        h.addWidget(self.s)
+        h.addWidget(self.n)
+        h.addStretch()
+        self.limit(o)
+        self.s.valueChanged.connect(lambda v: (self.n.setText(str(v)), slot(v)))
+
+    def limit(self, o):
+        k = KINDS["app"]
+        self.s.blockSignals(True)
+        self.s.setMaximum(k.COLS[o["size"]])
+        self.s.setValue(k.cols(o))
+        self.s.blockSignals(False)
+        self.n.setText(str(k.cols(o)))
+
+
+class AppPick(QWidget):
+    """L'elenco delle app di Windows, con la ricerca. L'ordine e' quello in cui si scelgono."""
+    chosen = Signal(object)
+    MAX = 32
+
+    def __init__(self, app, apps=()):
+        super().__init__()
+        self.app, self.apps = app, list(apps)
+        v = QVBoxLayout(self)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(10)
+        self.find = QLineEdit(objectName="big")
+        self.find.setPlaceholderText(T("Cerca un'app"))
+        self.find.setClearButtonEnabled(True)
+        self.find.textChanged.connect(self.filter)
+        v.addWidget(self.find)
+        self.list = QListWidget()
+        self.list.setIconSize(QSize(28, 28))
+        self.list.setVerticalScrollMode(QListWidget.ScrollPerPixel)
+        self.list.setFixedHeight(300)
+        self.list.itemClicked.connect(self.toggle)
+        v.addWidget(self.list)
+        self.count = label("", "dim")
+        v.addWidget(self.count)
+        self.icons = QTimer(self, interval=0)
+        self.icons.timeout.connect(self.next_icon)
+        self.say()
+        QTimer.singleShot(30, self, self.fill)
+
+    def fill(self):
+        known = {a["id"] for a in self.app.all_apps()}
+        for a in [x for x in self.apps if x["id"] not in known] + self.app.all_apps():
+            it = QListWidgetItem(a["name"])
+            it.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
+            it.setData(Qt.UserRole, a)
+            it.setSizeHint(QSize(100, 42))
+            self.list.addItem(it)
+        self.marks()
+        self.filter(self.find.text())
+        self.todo = list(range(self.list.count()))
+        self.icons.start()
+
+    def next_icon(self):
+        """Le icone arrivano una alla volta, prima quelle che si vedono."""
+        if not self.todo:
+            self.icons.stop()
+            return
+        box = self.list.viewport().rect()
+        n = next((i for i in self.todo if not self.list.item(i).isHidden() and self.list.visualItemRect(self.list.item(i)).intersects(box)), self.todo[0])
+        self.todo.remove(n)
+        pm = self.app.app_icon(self.list.item(n).data(Qt.UserRole))
+        if pm:
+            self.list.item(n).setIcon(QIcon(pm))
+
+    def filter(self, s):
+        words = s.lower().split()
+        for i in range(self.list.count()):
+            it = self.list.item(i)
+            it.setHidden(not all(x in it.text().lower() for x in words))
+
+    def toggle(self, it):
+        a = it.data(Qt.UserRole)
+        if any(x["id"] == a["id"] for x in self.apps):
+            self.apps = [x for x in self.apps if x["id"] != a["id"]]
+        elif len(self.apps) < self.MAX:
+            self.apps.append(dict(a))
+        self.marks()
+        self.say()
+        self.chosen.emit(list(self.apps))
+
+    def marks(self):
+        on = {a["id"] for a in self.apps}
+        for i in range(self.list.count()):
+            it = self.list.item(i)
+            it.setCheckState(Qt.Checked if it.data(Qt.UserRole)["id"] in on else Qt.Unchecked)
+
+    def say(self): self.count.setText(f"{T('App scelte')}: {len(self.apps)} / {self.MAX}")
+
+
+class AppsButton(QWidget):
+    """Nelle impostazioni: quante app ci sono e il pulsante per cambiarle."""
+    chosen = Signal(object)
+
+    def __init__(self, app, apps):
+        super().__init__()
+        self.app, self.apps = app, list(apps)
+        h = QHBoxLayout(self)
+        h.setContentsMargins(0, 0, 0, 0)
+        h.setSpacing(12)
+        self.lab = label(str(len(apps)), "dim")
+        h.addWidget(self.lab)
+        b = button(T("Scegli le app"), "", self.pick)
+        b.setAutoDefault(False)
+        h.addWidget(b)
+
+    def pick(self):
+        d = Dialog(T("Quali app vuoi a portata di mano?"), 480)
+        w = AppPick(self.app, self.apps)
+        d.v.addWidget(w)
+        d.buttons(T("Fatto"), d.accept)
+        d.setWindowModality(Qt.ApplicationModal)
+        if d.exec() == QDialog.Accepted:
+            self.apps = w.apps
+            self.lab.setText(str(len(w.apps)))
+            self.chosen.emit(list(w.apps))
+
+
 class AddDialog(Dialog):
     """Quello che un widget chiede prima di andare sul desktop: citta', cartella, dimensione."""
 
     def __init__(self, app, kind):
-        super().__init__({"meteo": T("In quale città sei?"), "foto": T("Quali foto vuoi vedere?")}.get(kind.id, T(kind.name)), 480)
+        super().__init__({"meteo": T("In quale città sei?"), "foto": T("Quali foto vuoi vedere?"), "app": T("Quali app vuoi a portata di mano?")}.get(kind.id, T(kind.name)), 480)
         self.kind, self.o = kind, kind.defaults()
         self.steps = QStackedWidget()
         self.v.addWidget(self.steps)
@@ -543,17 +732,28 @@ class AddDialog(Dialog):
             v.addWidget(f)
             v.addStretch()
             self.steps.addWidget(w)
+        elif kind.id == "app":
+            self.pick = AppPick(app)
+            self.pick.chosen.connect(lambda x: self.put("apps", x))
+            self.steps.addWidget(self.pick)
         w = QWidget()
         v = QVBoxLayout(w)
         v.setContentsMargins(0, 0, 0, 0)
         v.setSpacing(12)
-        self.prev = Preview(kind, self.o, Ctx(preview=True), 230)
+        self.prev = Preview(kind, self.o, Ctx(app, preview=True), 230)
         v.addWidget(self.prev)
         if kind.id == "foto":
             v.addWidget(label(T("Cambia foto"), "h3"))
             v.addWidget(Segments(kind.options[1].choices, self.o["every"], lambda x: self.put("every", x)))
-        v.addWidget(label(T("Dimensione"), "h3"))
-        v.addWidget(Segments(size_choices(kind), self.o["size"], lambda x: self.put("size", x)))
+        if len(kind.sizes) > 1:
+            v.addWidget(label(T("Dimensione"), "h3"))
+            v.addWidget(Segments(size_choices(kind), self.o["size"], lambda x: self.put("size", x)))
+        self.note = label("", "dim", True)
+        v.addWidget(self.note)
+        if kind.id == "app":
+            v.addWidget(label(T("App per riga"), "h3"))
+            self.cols = Cols(self.o, lambda x: self.put("cols", x))
+            v.addWidget(self.cols)
         v.addStretch()
         self.steps.addWidget(w)
         self.buttons(T("Aggiungi"), self.go)
@@ -564,6 +764,10 @@ class AddDialog(Dialog):
         if k == "folder":
             self.o["photo"] = ""
             self.kind.advance(self.o)
+        if self.kind.id == "app":
+            if k == "size":
+                self.cols.limit(self.o)
+            self.note.setText(too_many(self.o))
         self.prev.update()
         self.check()
 
@@ -571,13 +775,17 @@ class AddDialog(Dialog):
 
     def check(self):
         self.ok.setText(T("Aggiungi" if self.last() else "Continua"))
-        self.ok.setEnabled(self.last() or bool(self.o.get({"meteo": "city", "foto": "photo"}[self.kind.id])))
+        self.ok.setEnabled(self.last() or bool(self.o.get({"meteo": "city", "foto": "photo", "app": "apps"}[self.kind.id])))
 
     def go(self):
         if self.last():
             self.accept()
             return
         self.steps.setCurrentIndex(self.steps.currentIndex() + 1)
+        if self.kind.id == "app":  # parte dalla dimensione piu' piccola in cui ci stanno tutte
+            n = len(self.o["apps"])
+            z = "s" if n <= 8 else "m" if n <= 18 else "l"
+            self.steps.currentWidget().findChild(Segments).pick(z)
         self.head.setText(self.kind.title(self.o))
         self.check()
 
@@ -622,12 +830,12 @@ class TimerDialog(Dialog):
 
 class EditDialog(Dialog):
     """Le modifiche si vedono subito nell'anteprima; sul desktop arrivano con Salva."""
-    LIVE = ("notes", "run", "photo", "since")  # contenuti, non impostazioni
+    LIVE = ("notes", "run", "photo", "since", "apps")  # contenuti, non impostazioni
 
     def __init__(self, app, conf):
         kind = KINDS[conf["kind"]]
         super().__init__(kind.title(conf["opts"]), 900)
-        self.app, self.conf, self.kind, self.o = app, conf, kind, dict(conf["opts"])
+        self.app, self.conf, self.kind, self.o, self.touched = app, conf, kind, dict(conf["opts"]), set()
         body = QHBoxLayout()
         body.setSpacing(28)
         self.v.addLayout(body)
@@ -645,7 +853,7 @@ class EditDialog(Dialog):
             s = CitySearch(self.o.get("city"))
             s.chosen.connect(lambda c: c and self.put("city", c))
             self.rows.addWidget(s)
-        if kind.sizes:
+        if len(kind.sizes) > 1:
             self.row("Dimensione", Segments(size_choices(kind), self.o["size"], lambda v: self.put("size", v)))
         for x in kind.options:
             self.option(x)
@@ -655,6 +863,10 @@ class EditDialog(Dialog):
             self.row(kind.accent_name, self.colors("accent", ACCENTS))
         if kind.id != "foto":
             self.row("Opacità dello sfondo", self.slider("opacity", 35, 100, "Opacità dello sfondo"))
+        self.note = label("", "dim", True)
+        if kind.id == "app":
+            self.note.setMinimumHeight(38)
+            self.rows.addWidget(self.note)
         self.rows.addStretch()
         sc = scroll(inner)
         screen = QApplication.primaryScreen().availableGeometry().height()
@@ -674,6 +886,11 @@ class EditDialog(Dialog):
             w = self.slider(x.key, *x.choices, x.name)
         elif x.typ == "light":
             w = self.slider(x.key, 0, 100, x.name)
+        elif x.typ == "cols":
+            w = self.cols = Cols(self.o, lambda v: self.put(x.key, v))
+        elif x.typ == "apps":
+            w = AppsButton(self.app, cur)
+            w.chosen.connect(lambda v: self.put(x.key, v))
         elif x.typ == "color":
             w = self.colors(x.key, [c for c, _ in PALETTE], [n for _, n in PALETTE])
         else:
@@ -699,6 +916,8 @@ class EditDialog(Dialog):
         return f
 
     def show_rows(self):
+        if self.kind.id == "app":
+            self.note.setText(too_many(self.o))
         for f, when in self.whens:
             f.setVisible(bool(when(self.o)))
 
@@ -736,7 +955,11 @@ class EditDialog(Dialog):
 
     def put(self, key, v):
         self.o[key] = v
+        self.touched.add(key)
+        if key == "size" and self.kind.id == "app":
+            self.cols.limit(self.o)
         if key == "folder":
+            self.touched |= {"photo", "since"}
             self.o["photo"] = ""
             self.kind.advance(self.o)
         self.head.setText(self.kind.title(self.o))
@@ -745,8 +968,7 @@ class EditDialog(Dialog):
 
     def save(self):
         old, new = self.conf["opts"], dict(self.o)
-        if new.get("folder") == old.get("folder"):
-            new.update({k: old[k] for k in self.LIVE if k in old})
+        new.update({k: old[k] for k in self.LIVE if k in old and k not in self.touched})
         old.clear()
         old.update(new)
         self.app.changed(self.conf["id"])
@@ -755,6 +977,43 @@ class EditDialog(Dialog):
     def kill(self):
         self.reject()
         self.app.remove(self.conf["id"])
+
+
+class UpdateDialog(Dialog):
+    """Controlla subito; se c'e' una versione nuova, Installa la scarica e riavvia il programma."""
+
+    def __init__(self, app):
+        super().__init__(T("Aggiornamenti"), 460)
+        self.u = app.updater
+        self.msg = label("", "lead", True)
+        self.msg.setMinimumHeight(84)
+        self.msg.setAlignment(Qt.AlignLeft | Qt.AlignTop)
+        self.v.addWidget(self.msg)
+        self.v.addWidget(label(f"{T('Versione installata')}: {core.VERSION}", "dim"))
+        self.buttons(T("Installa"), self.go)
+        self.no = self.ok.parentWidget().findChildren(QPushButton)[0]
+        self.u.changed.connect(self.show_state)
+        if self.u.state not in ("new", "loading"):
+            self.u.check()
+        self.show_state()
+
+    def show_state(self):
+        s = self.u.state
+        self.msg.setText({"new": f"{T('È disponibile la versione')} {self.u.version}. {T('Premi Installa: Window Widget si riavvia da solo e i widget restano al loro posto.')}",
+                          "latest": T("Hai già l'ultima versione."), "loading": T("Scarico la nuova versione…"),
+                          "error": T("Connessione assente. Controlla internet e riprova."),
+                          "failed": T("Aggiornamento non riuscito. Puoi scaricarlo dal sito.")}.get(s, T("Controllo…")))
+        self.ok.setVisible(s in ("new", "failed", "error"))
+        self.ok.setText(T({"failed": "Apri il sito", "error": "Riprova"}.get(s, "Installa")))
+        self.no.setText(T("Chiudi"))
+
+    def go(self):
+        if self.u.state == "new":
+            self.u.install()
+        elif self.u.state == "failed":
+            QDesktopServices.openUrl(QUrl("https://smartwebtools.dev/software/"))
+        else:
+            self.u.check()
 
 
 class UninstallDialog(Dialog):
@@ -925,12 +1184,24 @@ class Main(QWidget):
         v = QVBoxLayout(w)
         v.setContentsMargins(28, 8, 18, 0)
         v.setSpacing(12)
-        q = QLineEdit(self.query)
+        q = QLineEdit(self.query, objectName="big")
         q.setPlaceholderText(T("Cerca un widget"))
         q.setClearButtonEnabled(True)
-        q.setMaximumWidth(420)
+        q.setStyleSheet("padding-left: 52px;")
+        eye = QLabel(q)
+        pm = lens()
+        pm.setDevicePixelRatio(64 / 26)
+        eye.setPixmap(pm)
+        eye.setAttribute(Qt.WA_TransparentForMouseEvents)
+        eye.setStyleSheet("padding: 0; border: none;")
+        eye.setGeometry(16, 16, 26, 26)
         q.textChanged.connect(self.filter)
-        v.addWidget(q)
+        q.setMinimumHeight(58)
+        box = QHBoxLayout()
+        box.setContentsMargins(0, 4, 10, 4)
+        box.addWidget(q)
+        v.addLayout(box)
+        QTimer.singleShot(0, q, q.setFocus)
         inner = QWidget()
         self.grid = QGridLayout(inner)
         self.grid.setContentsMargins(0, 4, 10, 24)
@@ -1065,7 +1336,8 @@ class App:
         i18n.set_lang(cfg.data.get("lang"))
         self.system, self.weather, self.live, self.dialog = System(), Weather(), {}, None
         self.updater, self.icons = Updater(), {}
-        self.sources = {"media": Media(), "mixer": Mixer(), "disks": Disks()}
+        self.sources = {"media": Media(), "mixer": Mixer(), "disks": Disks(), "devices": Devices(), "clips": Clips()}
+        self.apps, self.app_icons = None, {}
         good = []
         for c in cfg.data["widgets"]:
             if c["kind"] in KINDS:  # aggiunge le opzioni nate con versioni nuove
@@ -1122,6 +1394,13 @@ class App:
         if self.main.page == "settings" or self.updater.state in ("new", "loading", "failed"):
             self.rebuild()
 
+    def check_updates(self):
+        d = self.update_box = UpdateDialog(self)
+        d.setAttribute(Qt.WA_DeleteOnClose)
+        d.show()
+        d.raise_()
+        d.activateWindow()
+
     def restart(self):
         core.start_exe(sys.executable, "--updated")
         self.quit()
@@ -1137,6 +1416,26 @@ class App:
             pm = QFileIconProvider().icon(QFileInfo(exe)).pixmap(32, 32)
             self.icons[exe] = None if pm.isNull() else pm
         return self.icons[exe]
+
+    def all_apps(self):
+        if self.apps is None:
+            self.apps = shell.list_apps()
+            QTimer.singleShot(60000, lambda: setattr(self, "apps", None))  # poi si rilegge: magari ne hai installata una
+        return self.apps
+
+    def app_icon(self, a):
+        if a["id"] not in self.app_icons:
+            im = shell.app_image(a, 96)
+            self.app_icons[a["id"]] = None if im.isNull() else QPixmap.fromImage(im)
+        return self.app_icons[a["id"]]
+
+    def launch(self, a): return shell.launch(a)
+
+    def relayout(self, o):
+        for w in self.live.values():
+            if w.o is o:
+                w.refit()
+        self.cfg.save()
 
     def stop_sound(self): core.stop_melody()
 
@@ -1179,6 +1478,7 @@ class App:
             sub.addAction(KINDS[c["kind"]].title(c["opts"]), lambda i=c["id"]: self.edit(i))
         if not self.cfg.data["widgets"]:
             sub.addAction(T("Nessun widget")).setEnabled(False)
+        m.addAction(T("Verifica aggiornamenti"), self.check_updates)
         a = m.addAction(T("Blocca le posizioni"))
         a.setCheckable(True)
         a.setChecked(self.cfg.data["locked"])
@@ -1373,11 +1673,22 @@ def selftest(qt, out):
                 o = k.defaults()
                 o.update({"size": z} if z else {})
                 o.update({"meteo": {"city": CITY, "uv": True, "feels": True}, "foto": {"folder": photos}, "dischi": {"used": True},
-                          "note": {"notes": ["Comprare il latte"]}}.get(k.id, {}))
+                          "note": {"notes": ["Comprare il latte"]},
+                          "app": {"apps": [{"id": a["id"], "name": a["name"]} for a in app.all_apps()[:{"s": 6, "m": 14, "l": 30}.get(z, 0)]]}}.get(k.id, {}))
                 x, y = app.free_spot(*k.size(o))
                 c = {"id": core.new_id(), "kind": k.id, "x": x, "y": y, "opts": o}
                 cfg.data["widgets"].append(c)
                 app.spawn(c)
+        QTimer.singleShot(1500, lambda: QApplication.clipboard().setText("Primo testo copiato"))
+        QTimer.singleShot(3000, lambda: QApplication.clipboard().setImage(logo(200).toImage()))
+        QTimer.singleShot(4500, lambda: QApplication.clipboard().setText("https://smartwebtools.dev/software/"))
+
+        def secret():
+            d = QMimeData()
+            d.setText("password-segreta")
+            d.setData('application/x-qt-windows-mime;value="ExcludeClipboardContentFromMonitorProcessing"', b"1")
+            QApplication.clipboard().setMimeData(d)
+        QTimer.singleShot(6000, secret)
         QTimer.singleShot(9000, step2)
 
     def step2():
@@ -1403,9 +1714,15 @@ def selftest(qt, out):
         log.append(f"rete giu={max(app.system.down_hist):.0f} su={max(app.system.up_hist):.0f}")
         for n, s in app.sources.items():
             d = s.data
+            if n == "clips":
+                d = [a.get("text") or f"immagine {a['size']}" for a in d]
             if n == "media" and d:
                 d = {**d, "cover": len(d.get("cover") or b"")}
             log.append(f"{n}: dati={d} errore={s.error}")
+        apps = app.all_apps()
+        log.append(f"app trovate={len(apps)} con icona={sum(bool(app.app_icon(a)) for a in apps[:40])} su {len(apps[:40])}: {[a['name'] for a in apps[:12]]}")
+        calc = next((a for a in apps if "calc" in a["id"].lower() or "notepad" in a["id"].lower() or "paint" in a["name"].lower()), None)
+        log.append(f"avvio di {calc and calc['name']}={calc and app.launch(calc)}")
         for a in (app.sources["mixer"].data or [])[:1]:  # prova vera del volume
             app.sources["mixer"].send("vol", a["id"], .37)
         app.sources["media"].send("toggle")
@@ -1434,6 +1751,7 @@ def selftest(qt, out):
         log.append("FINITO")
         with open(f"{out}/esito.txt", "w", encoding="utf-8") as f:
             f.write("\n".join(log) + "\n")
+        QApplication.clipboard().clear()  # la password finta della prova non deve sopravvivere al programma
         app.quit()
     QTimer.singleShot(2500, step1)
     return qt.exec()

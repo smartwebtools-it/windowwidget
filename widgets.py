@@ -193,6 +193,10 @@ class Kind:
 
     def scroll(self, st, step): return False
 
+    def menu(self, act, o, st, app):
+        """Voci in piu' del tasto destro: (elenco, vero se sostituiscono quelle normali)."""
+        return [], False
+
 
 def arrow(p, cx, cy, s, r=5, color=DIM):
     p.setBrush(Qt.NoBrush)
@@ -260,6 +264,13 @@ class Meteo(Kind):
     def title(self, o):
         return f"{T(self.name)} · {o['city']['name']}" if o.get("city") else T(self.name)
 
+    def menu(self, act, o, st, app):
+        def go():
+            st["asked"] = True
+            app.weather.reload(o["city"])
+            app.refresh()
+        return ([(T("Aggiorna"), go)] if o.get("city") else []), False
+
     @staticmethod
     def extra(o): return BIG(o) and (o["uv"] or o["hum"] or o["feels"])
 
@@ -314,7 +325,10 @@ class Meteo(Kind):
                 p.drawPolyline([QPointF(x + .8, y + 9 + 1.3 * s), QPointF(x + 4, y + 9 + 4.5 * s), QPointF(x + 7.2, y + 9 + 1.3 * s)])
                 tx(x + 13, y, 44, 18, deg(v), 14, 500)
         old = not ctx.preview and time.time() - d["at"] > 45 * 60
-        tx(18, 85, w - 36, 18, T("Dati delle") + " " + datetime.fromtimestamp(d["at"]).strftime("%H:%M") if old else
+        busy = ctx.state.get("asked") and ctx.weather.key(city) in ctx.weather.busy
+        if not busy:
+            ctx.state["asked"] = False
+        tx(18, 85, w - 36, 18, T("Aggiorno…") if busy else T("Dati delle") + " " + datetime.fromtimestamp(d["at"]).strftime("%H:%M") if old else
            f"{T(words)} · {T('vento')} {round(d['wind'])} km/h", 12, color=DIM)
         weather_icon(p, w - 88, 14, 68, kind, d["day"])
         if o["size"] == "s":
@@ -1106,6 +1120,276 @@ class Musica(Kind):
                 ctx.hit(cx - step / 2, cy - 23, step, 46, "toggle" if what == "play" else what, 0)
 
 
+def device_sign(p, cx, cy, k, what, color):
+    """Piccoli disegni dei dispositivi, al centro dell'anello."""
+    pen = QPen(color, 2 * k, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+    p.setPen(pen)
+    p.setBrush(Qt.NoBrush)
+    R = lambda x, y, w, h, r: p.drawRoundedRect(QRectF(cx + x * k, cy + y * k, w * k, h * k), r * k, r * k)
+    N = lambda a, b, c, d: p.drawLine(QPointF(cx + a * k, cy + b * k), QPointF(cx + c * k, cy + d * k))
+    if what == "pc":
+        R(-10, -9, 20, 14, 2)
+        N(-13, 9, 13, 9)
+    elif what == "mouse":
+        R(-7, -11, 14, 22, 7)
+        N(0, -7, 0, -3)
+    elif what == "keyboard":
+        R(-13, -8, 26, 16, 3)
+        for i in range(4):
+            N(-8 + 5.3 * i, -3, -8 + 5.3 * i, -3)
+        N(-5, 3, 5, 3)
+    elif what == "audio":
+        p.drawArc(QRectF(cx - 10 * k, cy - 11 * k, 20 * k, 22 * k), 0, 180 * 16)
+        R(-12, 0, 5, 9, 2)
+        R(7, 0, 5, 9, 2)
+    elif what == "phone":
+        R(-6.5, -11, 13, 22, 3)
+        N(-1.5, 7, 1.5, 7)
+    elif what == "pad":
+        R(-13, -7, 26, 14, 7)
+        N(-8, 0, -3, 0)
+        N(-5.5, -2.5, -5.5, 2.5)
+        N(6, 0, 6, 0)
+    else:
+        q = QPainterPath(QPointF(cx - 5 * k, cy - 5 * k))  # simbolo generico senza fili
+        q.lineTo(cx + 5 * k, cy + 5 * k)
+        q.lineTo(cx, cy + 10 * k)
+        q.lineTo(cx, cy - 10 * k)
+        q.lineTo(cx + 5 * k, cy - 5 * k)
+        q.lineTo(cx - 5 * k, cy + 5 * k)
+        p.drawPath(q)
+
+
+class Dispositivi(Kind):
+    id, name = "dispositivi", "Batterie dei dispositivi"
+    desc = "La carica del PC, delle cuffie, del mouse e della tastiera."
+    words = "batteria carica bluetooth cuffie auricolari mouse tastiera controller wireless"
+    accent, sizes, source, wheel = "#5BD66F", ("m", "l"), "devices", True
+    rows = {"m": 4, "l": 6}
+
+    def size(self, o): return (360, 158) if o["size"] == "m" else (320, 342)
+
+    def scroll(self, st, step):
+        a = st.get("top", 0)
+        st["top"] = max(0, min(st.get("max", 0), a + step))
+        return st["top"] != a
+
+    def paint(self, p, o, ctx):
+        w, h = self.size(o)
+        card(p, w, h, o)
+        ds = []
+        if ctx.preview:
+            ds = [("pc", "PC", 78, False), ("audio", T("Cuffie"), 55, False), ("mouse", "Mouse", 90, False), ("keyboard", T("Tastiera"), 15, False)]
+        else:
+            b = ctx.system.battery
+            if b:
+                ds.append(("pc", "PC", max(0, min(100, round(b.percent))), bool(b.power_plugged)))
+            ds += [(d["type"], d["name"], d["percent"], False) for d in ctx.source("devices") or []]
+        text(p, 18, 13, w - 36, 20, T("Batterie"), 14, 600)
+        if not ds:
+            for i, s in enumerate(paragraph(13, 400, w - 36, T("Nessun dispositivo Bluetooth con batteria collegato in questo momento."))):
+                text(p, 18, 44 + 19 * i, w - 36, 19, s, 13, color=DIM)
+            return
+        n = self.rows[o["size"]]
+        ctx.state["max"] = max(0, len(ds) - n)
+        first = ctx.state["top"] = min(ctx.state.get("top", 0), ctx.state["max"])
+        tone = lambda v, on: QColor("#FF6B6B") if v <= 10 and not on else QColor("#FF9F43") if v <= 20 and not on else QColor(o["accent"])
+        some, cw = ds[first:first + n], (w - 16) / 4
+        for i, (what, name, v, on) in enumerate(some):
+            c = tone(v, on)
+            if o["size"] == "m":
+                cx = 8 + cw * (i + .5)
+                ring(p, cx, 70, 25, v, c, 6)
+                device_sign(p, cx, 70, 1.05, what, INK)
+                text(p, cx - cw / 2 + 3, 102, cw - 6, 20, f"{v}%", 15, 600, align=C)
+                text(p, cx - cw / 2 + 3, 121, cw - 6, 17, name, 12, color=DIM, align=C)
+                if on:
+                    self.bolt(p, cx + 27, 112, c)
+            else:
+                y = 42 + 48 * i
+                pill(p, 18, y + 3, 34, 34, "", QColor(255, 255, 255, 22), r=9)
+                device_sign(p, 35, y + 20, .85, what, INK)
+                text(p, 62, y, w - 140, 20, name, 13, 500)
+                text(p, w - 78, y, 60, 20, f"{v}%", 14, 600, align=R)
+                p.setPen(Qt.NoPen)
+                p.setBrush(FAINT)
+                p.drawRoundedRect(QRectF(62, y + 25, w - 80, 6), 3, 3)
+                p.setBrush(c)
+                p.drawRoundedRect(QRectF(62, y + 25, max(6, (w - 80) * v / 100), 6), 3, 3)
+                if on:
+                    self.bolt(p, w - 66, y + 10, c)
+        if o["size"] == "l":
+            scrollbar(p, w - 8, 42, h - 56, n, len(ds), first)
+        elif len(ds) > n:
+            for i in range(len(ds) - n + 1):
+                p.setPen(Qt.NoPen)
+                p.setBrush(INK if i == first else FAINT)
+                p.drawEllipse(QPointF(w / 2 + 9 * (i - (len(ds) - n) / 2), 148), 2.4, 2.4)
+
+    @staticmethod
+    def bolt(p, x, y, c):
+        q = QPainterPath(QPointF(x + 2, y - 7))
+        for a, b in ((-4, 1), (0, 1), (-2, 7), (4, -1), (0, -1)):
+            q.lineTo(x + a, y + b)
+        q.closeSubpath()
+        p.fillPath(q, c)
+
+
+class AppRapide(Kind):
+    id, name = "app", "App rapide"
+    desc = "Le app che usi di più, da aprire con un clic."
+    words = "applicazioni programmi collegamenti avvio veloce icone lanciatore start"
+    sizes, size0, accent_name = ("s", "m", "l"), "s", ""
+    COLS, ROWS = {"s": 4, "m": 6, "l": 8}, {"s": 2, "m": 3, "l": 4}
+    options = [Opt("apps", "App nel widget", "apps", []),
+               Opt("cols", "App per riga", "cols", 8),
+               Opt("names", "Mostra i nomi sotto le app", "bool", True)]
+
+    def defaults(self): return {**super().defaults(), "apps": []}
+
+    def cols(self, o): return max(1, min(o["cols"], self.COLS[o["size"]]))
+
+    def room(self, o): return self.cols(o) * self.ROWS[o["size"]]
+
+    def cell(self, o): return (80, 84) if o["names"] else (66, 66)
+
+    def shown(self, o): return o["apps"][:self.room(o)]
+
+    def size(self, o):
+        cw, ch = self.cell(o)
+        n = len(self.shown(o)) or (self.cols(o) if not o["apps"] else 0)
+        rows = max(1, -(-n // self.cols(o)))
+        return 16 + cw * self.cols(o), 16 + ch * rows
+
+    def click(self, act, o, st, app):
+        a = o["apps"][act[1]]
+        st["hot"] = (act[1], time.time())
+        if not app.launch(a):
+            st["bad"] = (act[1], time.time())
+        return True
+
+    def menu(self, act, o, st, app):
+        if not act:
+            return [], False
+        a = o["apps"][act[1]]
+
+        def drop():
+            o["apps"] = [x for x in o["apps"] if x is not a]
+            app.relayout(o)
+        return [(f"{T('Apri')} {a['name']}", lambda: app.launch(a)), (T("Togli dal widget"), drop)], True
+
+    def paint(self, p, o, ctx):
+        w, h = self.size(o)
+        card(p, w, h, o)
+        cw, ch = self.cell(o)
+        n = self.cols(o)
+        apps = self.shown(o)
+        fake = not apps and ctx.preview
+        if fake:
+            apps = [{"id": "", "name": s} for s in ("Chrome", "Spotify", "Word", T("Foto"))[:n]]
+        if not apps:
+            text(p, 12, 0, w - 24, h, T("Trascina qui un'app"), 13, color=DIM, align=C)
+            return
+        for i, a in enumerate(apps):
+            x, y = 8 + cw * (i % n), 8 + ch * (i // n)
+            hot, bad = ctx.state.get("hot", (-1, 0)), ctx.state.get("bad", (-1, 0))
+            if hot[0] == i and time.time() - hot[1] < 1.2:
+                pill(p, x + 2, y + 2, cw - 4, ch - 4, "", QColor(255, 255, 255, 30), r=9)
+            pic = None if fake else ctx.app.app_icon(a) if ctx.app else None
+            ix, iy = x + (cw - 40) / 2, y + (12 if o["names"] else (ch - 40) / 2)
+            if pic:
+                p.save()
+                p.setRenderHint(QPainter.SmoothPixmapTransform)
+                p.drawPixmap(QRectF(ix, iy, 40, 40), pic, QRectF(pic.rect()))
+                p.restore()
+            else:
+                pill(p, ix, iy, 40, 40, a["name"][:1].upper(), QColor(ACCENTS[(i * 3 + len(a["name"])) % 7]), QColor("#101216"), 20, 700, 10)
+            if o["names"]:
+                text(p, x + 3, y + 56, cw - 6, 20, T("Non trovata") if bad[0] == i and time.time() - bad[1] < 3 else a["name"], 12, align=C)
+            if not fake:
+                ctx.hit(x, y, cw, ch, "open", i)
+
+
+class Appunti(Kind):
+    id, name = "appunti", "Appunti"
+    desc = "Le ultime cose che hai copiato, da riprendere con «Copia»."
+    words = "copia incolla copiati clipboard testo link immagini cronologia"
+    accent, sizes, source, wheel = "#4CA3FF", ("m",), "clips", True
+    ROWS = 5
+
+    def size(self, o): return 340, 330
+
+    scroll = Dispositivi.scroll
+
+    def click(self, act, o, st, app):
+        s, (what, i) = app.sources["clips"], act
+        if what == "copy" and i < len(s.data):
+            a = s.data[i]
+            s.copy(a)
+            st["done"] = (id(a), time.time())
+        elif what == "del":
+            s.data = [a for j, a in enumerate(s.data) if j != i]
+        elif what == "clear":
+            s.data = []
+        elif what == "pause":
+            s.paused = not s.paused
+        return True
+
+    def paint(self, p, o, ctx):
+        w, h = self.size(o)
+        card(p, w, h, o)
+        c, s = QColor(o["accent"]), None if ctx.preview else ctx.app.sources["clips"]
+        text(p, 18, 12, 90, 26, T("Appunti"), 15, 600)
+        data = [{"text": "smartwebtools.dev"}, {"text": T("Ci vediamo domani alle 15 davanti alla stazione")}, {"text": "Via Garibaldi 12"}] if ctx.preview else s.data
+        # svuota e pausa
+        x = w - 14
+        for word, act, on in ((T("Svuota"), "clear", bool(data)), (T("Riprendi") if s and s.paused else T("Pausa"), "pause", True)):
+            pw = QFontMetricsF(font(12, 600)).horizontalAdvance(word) + 20
+            x -= pw
+            pill(p, x, 12, pw, 26, word, c if act == "pause" and s and s.paused else QColor(255, 255, 255, 28),
+                 QColor("#101216") if act == "pause" and s and s.paused else INK if on else DIM, 12, r=7)
+            if on:
+                ctx.hit(x, 8, pw, 34, act, 0)
+            x -= 6
+        if not data:
+            msg = "In pausa: non sto salvando quello che copi." if s.paused else "Quello che copi compare qui."
+            for i, t in enumerate(paragraph(13, 400, w - 36, T(msg))):
+                text(p, 18, 52 + 19 * i, w - 36, 19, t, 13, color=DIM)
+            return
+        ctx.state["max"] = max(0, len(data) - self.ROWS)
+        first = ctx.state["top"] = min(ctx.state.get("top", 0), ctx.state["max"])
+        copy, ok = T("Copia"), T("Copiato")
+        bw = max(QFontMetricsF(font(12, 600)).horizontalAdvance(t) for t in (copy, ok)) + 18
+        for i, a in enumerate(data[first:first + self.ROWS]):
+            j, y = first + i, 48 + 55 * i
+            pill(p, 14, y, w - 30, 49, "", QColor(255, 255, 255, 18), r=7)
+            tw = w - 30 - bw - 50
+            if "text" in a:
+                link = a["text"].strip().lower().startswith(("http://", "https://", "www."))
+                rows = paragraph(13, 400, tw, a["text"][:400])
+                if len(rows) > 2:
+                    rows = [rows[0], rows[1] + " " + rows[2]]  # il resto diventa puntini
+                for k, t in enumerate(rows):
+                    text(p, 24, y + (24.5 - 9 * len(rows)) + 18 * k, tw, 18, t, 13, color=lighter(o["accent"], 35) if link else INK)
+            else:
+                im = a["small"]
+                k = min(70 / im.width(), 41 / im.height())
+                p.drawImage(QRectF(22, y + (49 - im.height() * k) / 2, im.width() * k, im.height() * k), im)
+                text(p, 22 + im.width() * k + 10, y, tw - im.width() * k - 8, 49, f"{a['size'][0]} × {a['size'][1]}", 12, color=DIM)
+            did = ctx.state.get("done", (0, 0))
+            now = did[0] == id(a) and time.time() - did[1] < 1.6
+            bx = w - 16 - 32 - bw
+            pill(p, bx, y + 11, bw, 27, ok if now else copy, QColor("#2E8B57") if now else c, INK if now else QColor("#101216"), 12, r=7)
+            cx, cy = w - 32, y + 24.5
+            p.setPen(QPen(DIM, 1.8, Qt.SolidLine, Qt.RoundCap))
+            p.drawLine(QPointF(cx - 4, cy - 4), QPointF(cx + 4, cy + 4))
+            p.drawLine(QPointF(cx + 4, cy - 4), QPointF(cx - 4, cy + 4))
+            if not ctx.preview:
+                ctx.hit(bx - 2, y + 4, bw + 2, 41, "copy", j)
+                ctx.hit(w - 47, y + 4, 31, 41, "del", j)
+        scrollbar(p, w - 9, 48, h - 60, self.ROWS, len(data), first)
+
+
 def gb(v):
     v /= 2**30
     s, u = (f"{v / 1024:.2f}", "TB") if v >= 1000 else (f"{v:.0f}" if v >= 10 else f"{v:.1f}", "GB")
@@ -1238,7 +1522,7 @@ class Volume(Kind):
             p.drawArc(QRectF(x + 5, y - 8.5, 17, 17), -55 * 16, 110 * 16)
 
 
-KINDS = {k.id: k for k in (Meteo(), Orologio(), Calendario(), Note(), Timer(), Foto(), Musica(), Volume(), Cpu(), CpuRam(), Rete(),
+KINDS = {k.id: k for k in (Meteo(), Orologio(), Calendario(), Note(), Timer(), Foto(), Musica(), Volume(), AppRapide(), Appunti(), Dispositivi(), Cpu(), CpuRam(), Rete(),
                            Dischi(), Batteria())}
 
 

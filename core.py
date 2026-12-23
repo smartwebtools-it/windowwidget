@@ -7,7 +7,7 @@ import i18n
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
 
 APP = "Window Widget"
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 WIN = sys.platform == "win32"
 
 
@@ -156,6 +156,11 @@ class Weather(QObject):
             self.busy.add(k)
             threading.Thread(target=self._fetch, args=(k, city), daemon=True).start()
         return self.data.get(k), k in self.failed
+
+    def reload(self, city):
+        """Aggiorna chiesto a mano."""
+        self.next[self.key(city)] = 0
+        self.get(city)
 
     def _fetch(self, k, city):
         q = urllib.parse.urlencode({

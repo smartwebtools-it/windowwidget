@@ -1,6 +1,6 @@
 # Window Widget
 
-Riporta i widget sul desktop di Windows: meteo, orologio, calendario, note, timer, cornice di foto, musica, mixer volume, CPU, CPU e RAM, rete, dischi e batteria.
+Riporta i widget sul desktop di Windows: meteo, orologio, calendario, note, timer, cornice di foto, musica, mixer volume, app rapide, appunti, batterie dei dispositivi, CPU, CPU e RAM, rete, dischi e batteria.
 Un progetto di [Smart Web Tools](https://smartwebtools.dev).
 
 **[Scarica WindowWidget.exe](../../releases/latest/download/WindowWidget.exe)** (Windows 10 e 11, 64 bit)
@@ -18,7 +18,7 @@ Da Windows: Impostazioni, App, App installate, Window Widget, Disinstalla. Oppur
 ## Privacy
 Le impostazioni restano sul PC, in `%APPDATA%\WindowWidget`. Il programma si collega a internet solo per due cose:
 il meteo (la città cercata e le sue coordinate vanno a [Open-Meteo](https://open-meteo.com)) e il controllo degli aggiornamenti su GitHub, una volta al giorno.
-Note, foto, musica e volumi non escono mai dal PC.
+Note, foto, musica e volumi non escono mai dal PC. Gli appunti copiati restano solo in memoria: spariscono chiudendo il programma.
 
 ## Creare l'exe
 Scheda **Actions**, poi **Crea WindowWidget.exe**, poi **Run workflow**. Il programma viene provato e, se tutto va bene, compare nelle Release.
