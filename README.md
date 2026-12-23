@@ -7,7 +7,7 @@ Un progetto di [Smart Web Tools](https://smartwebtools.dev).
 
 - **Aggiungi**: nella galleria premi «Aggiungi al desktop» sotto il widget che ti piace.
 - **Sposta**: trascina il widget con il mouse.
-- **Personalizza**: clic destro sul widget, poi «Impostazioni».
+- **Personalizza**: clic destro sul widget, poi «Impostazioni widget».
 - **Lingue**: italiano, inglese, francese, spagnolo e tedesco, da «Language» in alto a destra.
 
 Il programma non è firmato, quindi Windows può mostrare un avviso alla prima apertura.

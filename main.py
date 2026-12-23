@@ -281,7 +281,11 @@ class DesktopWidget(QWidget):
     def refit(self):
         w, h = self.kind.size(self.o)
         k = self.o["scale"] / 100
-        self.setFixedSize(round(w * k), round(h * k))
+        w, h = round(w * k), round(h * k)
+        self.setMinimumSize(0, 0)
+        self.setMaximumSize(16777215, 16777215)
+        self.resize(w, h)
+        self.setFixedSize(w, h)
         if self.edit:
             self.edit.setGeometry(*(round(v * k) for v in self.kind.field(self.o)))
         self.update()
@@ -302,6 +306,16 @@ class DesktopWidget(QWidget):
             x = min(max(x, a.left()), a.right() - self.width())
             y = min(max(y, a.top()), a.bottom() - self.height())
         self.move(x, y)
+
+    def keep_inside(self):
+        """Diventando piu' grande potrebbe uscire dallo schermo: in quel caso rientra."""
+        s = QApplication.screenAt(self.geometry().center()) or self.screen()
+        a = s.availableGeometry()
+        x = max(a.left(), min(self.x(), a.right() - self.width() + 1))
+        y = max(a.top(), min(self.y(), a.bottom() - self.height() + 1))
+        if (x, y) != (self.x(), self.y()):
+            self.move(x, y)
+            self.conf["x"], self.conf["y"] = x, y
 
     def showEvent(self, e):
         super().showEvent(e)
@@ -400,7 +414,7 @@ class DesktopWidget(QWidget):
         if only:
             m.exec(e.globalPos())
             return
-        m.addAction(T("Impostazioni"), lambda: self.app.edit(self.conf["id"]))
+        m.addAction(T("Impostazioni widget"), lambda: self.app.edit(self.conf["id"]))
         m.addAction(T("Rimuovi"), lambda: self.app.remove(self.conf["id"]))
         m.addSeparator()
         m.addAction(T("Apri Window Widget"), self.app.open)
@@ -419,7 +433,7 @@ class Preview(QWidget):
     def paintEvent(self, _):
         w, h = self.kind.size(self.opts)
         self.ctx.hits.clear()
-        k = min(1.0, (self.width() - 8) / w, (self.height() - 8) / h)
+        k = min(self.opts.get("scale", 100) / 100, (self.width() - 8) / w, (self.height() - 8) / h)
         p = QPainter(self)
         p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
         p.translate((self.width() - w * k) / 2, (self.height() - h * k) / 2)
@@ -1115,7 +1129,7 @@ class Main(QWidget):
         for i, (a, b) in enumerate((
                 ("Aggiungi", "Nella galleria premi «Aggiungi al desktop» sotto il widget che ti piace."),
                 ("Sposta", "Trascinalo con il mouse: resta dove lo lasci, anche dopo un riavvio."),
-                ("Personalizza", "Clic destro sul widget e scegli «Impostazioni»: colori, dimensione e contenuti."),
+                ("Personalizza", "Clic destro sul widget e scegli «Impostazioni widget»: colori, dimensione e contenuti."),
                 ("Sempre attivo", "Parte da solo con Windows. Puoi disattivarlo nelle impostazioni."))):
             t = QVBoxLayout()
             t.setSpacing(2)
@@ -1596,6 +1610,8 @@ class App:
             w = self.live[i]
             w.refit()
             w.place()
+            w.keep_inside()
+            w.repaint()
         self.cfg.save()
 
     def remove(self, i):
@@ -1664,6 +1680,8 @@ def selftest(qt, out):
     cfg = Config(tempfile.mkdtemp())
     cfg.data["autostart"] = False
     app = App(qt, cfg)
+
+    wrong = None
 
     def step1():
         app.main.grab().save(f"{out}/1-benvenuto.png")
@@ -1735,11 +1753,37 @@ def selftest(qt, out):
                 u.keybd_event(key, 0, up, 0)
         QTimer.singleShot(3000, step3)
 
+    def resize_all():
+        wrong = []
+        for i, w in list(app.live.items()):
+            kind = w.kind
+            for z in kind.sizes or (80, 135, 100):
+                app.edit(i)
+                d = app.dialog
+                d.put("size" if kind.sizes else "scale", z)
+                d.ok.click()
+                qt.processEvents()
+                a, b = kind.size(w.o)
+                k, dpr = w.o["scale"] / 100, w.devicePixelRatioF()
+                want, real = (round(round(a * k) * dpr), round(round(b * k) * dpr)), (round(w.width() * dpr), round(w.height() * dpr))
+                if WIN:
+                    import ctypes
+                    from ctypes import wintypes
+                    q = wintypes.RECT()
+                    ctypes.windll.user32.GetWindowRect(wintypes.HWND(int(w.winId())), ctypes.byref(q))
+                    real = (q.right - q.left, q.bottom - q.top)
+                if w.o["size" if kind.sizes else "scale"] != z or abs(want[0] - real[0]) > 1 or abs(want[1] - real[1]) > 1:
+                    wrong.append((kind.id, z, want, real))
+        return wrong
+
     def step3():
         QApplication.primaryScreen().grabWindow(0).save(f"{out}/3-desktop.png")
         log.append(f"mostra desktop: alzati={sum(w.raised for w in app.live.values())} su {len(app.live)}")
         log.append(f"dopo i comandi: volume={[(a['name'], round(a['vol'], 2)) for a in app.sources['mixer'].data or []]} "
                    f"in riproduzione={(app.sources['media'].data or {}).get('playing')}")
+        nonlocal wrong
+        wrong = resize_all()
+        log.append(f"cambio dimensione: errori={wrong}")
         app.updater.changed.connect(step4)
         app.updater.check()
         QTimer.singleShot(15000, step4)
@@ -1753,7 +1797,7 @@ def selftest(qt, out):
         if WIN:
             bad = [n for n, ok in (("app", len(app.all_apps()) > 5), ("icone", sum(v is not None for v in app.app_icons.values()) > 5),
                                    ("appunti", "Primo testo copiato" in clips and "password-segreta" not in clips),
-                                   ("dispositivi", not app.sources["devices"].error), ("meteo", app.weather.get(CITY)[0])) if not ok]
+                                   ("dispositivi", not app.sources["devices"].error), ("meteo", app.weather.get(CITY)[0]), ("dimensioni", wrong == [])) if not ok]
         log.append(f"NON FUNZIONA: {bad}" if bad else "FINITO")
         with open(f"{out}/esito.txt", "w", encoding="utf-8") as f:
             f.write("\n".join(log) + "\n")

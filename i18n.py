@@ -146,11 +146,11 @@ TEXTS = {
     "Salva": ("Save", "Enregistrer", "Guardar", "Speichern"),
     "Impostazioni dei widget": ("Widget settings", "Paramètres des widgets", "Ajustes de los widgets", "Widget-Einstellungen"),
     "Personalizza": ("Customize", "Personnaliser", "Personalizar", "Anpassen"),
-    "Clic destro sul widget e scegli «Impostazioni»: colori, dimensione e contenuti.": (
-        "Right-click the widget and choose “Settings”: colors, size and content.",
-        "Clic droit sur le widget, puis « Paramètres » : couleurs, taille et contenu.",
-        "Clic derecho en el widget y elige «Ajustes»: colores, tamaño y contenido.",
-        "Rechtsklick auf das Widget, dann „Einstellungen“: Farben, Größe und Inhalt."),
+    "Clic destro sul widget e scegli «Impostazioni widget»: colori, dimensione e contenuti.": (
+        "Right-click the widget and choose “Widget settings”: colors, size and content.",
+        "Clic droit sur le widget, puis « Paramètres du widget » : couleurs, taille et contenu.",
+        "Clic derecho en el widget y elige «Ajustes del widget»: colores, tamaño y contenido.",
+        "Rechtsklick auf das Widget, dann „Widget-Einstellungen“: Farben, Größe und Inhalt."),
     "È disponibile la versione": ("New version available:", "Nouvelle version disponible :", "Nueva versión disponible:", "Neue Version verfügbar:"),
     "Aggiorna": ("Update", "Mettre à jour", "Actualizar", "Aktualisieren"),
     "Scarico la nuova versione…": ("Downloading the new version…", "Téléchargement de la nouvelle version…", "Descargando la nueva versión…", "Neue Version wird geladen…"),
@@ -171,6 +171,7 @@ TEXTS = {
         "Se quitarán los widgets del escritorio, las notas, los ajustes y el programa. Tus fotos no se tocan.",
         "Desktop-Widgets, Notizen, Einstellungen und das Programm werden entfernt. Deine Fotos bleiben unberührt."),
     # versione 1.2
+    "Impostazioni widget": ("Widget settings", "Paramètres du widget", "Ajustes del widget", "Widget-Einstellungen"),
     "Verifica aggiornamenti": ("Check for updates", "Rechercher des mises à jour", "Buscar actualizaciones", "Nach Updates suchen"),
     "Versione installata": ("Installed version", "Version installée", "Versión instalada", "Installierte Version"),
     "Installa": ("Install", "Installer", "Instalar", "Installieren"),
