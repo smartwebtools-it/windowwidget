@@ -5,7 +5,7 @@ from PySide6.QtCore import QEvent, QFileInfo, QMimeData, QPoint, QPointF, QRect,
 from PySide6.QtGui import QAction, QActionGroup, QColor, QDesktopServices, QIcon, QImage, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import (QAbstractButton, QApplication, QButtonGroup, QColorDialog, QDialog, QFileDialog, QFileIconProvider, QFrame, QGridLayout,
-                               QHBoxLayout, QLabel, QLayout, QLineEdit, QListWidget, QListWidgetItem, QMenu, QPushButton, QScrollArea, QSlider,
+                               QHBoxLayout, QLabel, QLayout, QLineEdit, QListWidget, QListWidgetItem, QMenu, QProgressBar, QPushButton, QScrollArea, QSlider,
                                QSpinBox, QStackedWidget, QSystemTrayIcon, QVBoxLayout, QWidget)
 
 import core, i18n, shell
@@ -73,6 +73,8 @@ QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
 QSlider::groove:horizontal { height: 4px; background: #3A3F49; border-radius: 2px; }
 QSlider::sub-page:horizontal { background: #2F7DF6; border-radius: 2px; }
 QSlider::handle:horizontal { width: 18px; height: 18px; margin: -7px 0; border-radius: 9px; background: #FFFFFF; }
+QProgressBar { background: #2A2E36; border: none; border-radius: 3px; }
+QProgressBar::chunk { background: #2F7DF6; border-radius: 3px; }
 QToolTip { background: #24272E; color: #FFFFFF; border: 1px solid #3A3F49; }
 """
 
@@ -1041,6 +1043,96 @@ class UninstallDialog(Dialog):
         self.ok.setObjectName("red")
 
 
+class InstallDialog(Dialog):
+    """Compare aprendo il file scaricato: copia il programma al suo posto, lo apre e lo fa partire con Windows."""
+    done = Signal(str)
+
+    def __init__(self, old=""):
+        super().__init__(T("Installa Window Widget"), 500)
+        self.head.hide()
+        top = QHBoxLayout()
+        top.setSpacing(16)
+        pic = QLabel()
+        pic.setPixmap(logo(56))
+        top.addWidget(pic)
+        names = QVBoxLayout()
+        names.setSpacing(2)
+        names.addWidget(label(T("Aggiorna Window Widget") if old else T("Installa Window Widget"), "h2"))
+        names.addWidget(label(f"{T('Versione')} {core.VERSION}", "dim"))
+        top.addLayout(names, 1)
+        self.v.addLayout(top)
+        self.msg = label(T("Window Widget verrà messo nella cartella dei programmi e si aprirà da solo, anche ogni volta che accendi il PC."), "lead", True)
+        self.msg.setMinimumHeight(72)
+        self.msg.setAlignment(Qt.AlignLeft | Qt.AlignTop)
+        self.v.addWidget(self.msg)
+        self.note = label(T("Finita l'installazione puoi cancellare il file che hai scaricato."), "dim", True)
+        self.v.addWidget(self.note)
+        self.bar = QProgressBar()
+        self.bar.setRange(0, 0)
+        self.bar.setTextVisible(False)
+        self.bar.setFixedHeight(6)
+        self.bar.hide()
+        self.v.addWidget(self.bar)
+        self.buttons(T("Aggiorna") if old else T("Installa"), self.go)
+        self.ok.setDefault(True)
+        self.busy = False
+        self.done.connect(self.finish, Qt.QueuedConnection)
+
+    def go(self):
+        if self.busy:
+            return
+        self.busy = True
+        self.ok.setEnabled(False)
+        self.msg.setText(T("Installazione in corso…"))
+        self.bar.show()
+
+        def run():
+            try:
+                core.install()
+                self.done.emit("")
+            except Exception as e:
+                self.done.emit(str(e) or "errore")
+        threading.Thread(target=run, daemon=True).start()
+
+    def finish(self, error):
+        self.busy = False
+        self.bar.hide()
+        if not error:
+            return self.accept()
+        self.msg.setText(T("Installazione non riuscita. Chiudi Window Widget, se è aperto, e riprova."))
+        self.note.setText(error)
+        self.ok.setText(T("Riprova"))
+        self.ok.setEnabled(True)
+
+    def reject(self):
+        if not self.busy:
+            super().reject()
+
+
+def installer():
+    """Il file aperto non e' nella cartella dei programmi. Restituisce False se deve funzionare da dov'e'."""
+    quiet = "--updated" in sys.argv or "--background" in sys.argv or "--yes" in sys.argv
+    old = core.installed_version()
+    if old and not core.newer(core.VERSION, old) and "--yes" not in sys.argv:  # c'e' gia': si apre quello
+        core.start_exe(core.home_exe(), *(["--background"] if "--background" in sys.argv else []))
+        return True
+    if quiet:
+        moved = ["--moved", sys.executable] if "--updated" in sys.argv else []
+        try:
+            core.start_exe(core.install(), *(["--background"] if "--background" in sys.argv else []), *moved)
+            return True
+        except Exception:
+            return "--yes" in sys.argv
+    i18n.set_lang(Config().data.get("lang"))
+    d = InstallDialog(old)
+    d.show()
+    d.raise_()
+    d.activateWindow()
+    if d.exec() == QDialog.Accepted:
+        core.start_exe(core.home_exe())
+    return True
+
+
 def dark_title(w):
     if WIN:
         import ctypes
@@ -1728,6 +1820,10 @@ def selftest(qt, out):
 
     def step1():
         app.main.grab().save(f"{out}/1-benvenuto.png")
+        box = InstallDialog()
+        box.show()
+        box.grab().save(f"{out}/0-installa.png")
+        box.close()
         app.welcomed()
         for k in KINDS.values():
             for z in k.sizes or ("",):
@@ -1893,12 +1989,16 @@ def main():
     qt.setFont(font(14))
     if "--selftest" in sys.argv:
         return selftest(qt, sys.argv[sys.argv.index("--selftest") + 1])
+    if WIN and getattr(sys, "frozen", False) and "--uninstall" not in sys.argv and not core.is_installed() and installer():
+        return 0
+    if "--moved" in sys.argv[:-1]:
+        core.drop_origin(sys.argv[sys.argv.index("--moved") + 1])
     name = "WindowWidget-" + (os.environ.get("USERNAME") or "utente")
-    for _ in range(40 if "--updated" in sys.argv else 1):  # dopo un aggiornamento si aspetta che il vecchio si chiuda
+    for _ in range(40 if {"--updated", "--moved"} & set(sys.argv) else 1):  # dopo un aggiornamento si aspetta che il vecchio si chiuda
         s = QLocalSocket()
         s.connectToServer(name)
         busy = s.waitForConnected(300)
-        if not busy or "--updated" not in sys.argv:
+        if not busy or not {"--updated", "--moved"} & set(sys.argv):
             break
         s.abort()
         time.sleep(.3)

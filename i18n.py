@@ -173,7 +173,22 @@ TEXTS = {
     # versione 1.2
     "Impostazioni widget": ("Widget settings", "Paramètres du widget", "Ajustes del widget", "Widget-Einstellungen"),
     "Verifica aggiornamenti": ("Check for updates", "Rechercher des mises à jour", "Buscar actualizaciones", "Nach Updates suchen"),
+    "Versione": ("Version", "Version", "Versión", "Version"),
     "Versione installata": ("Installed version", "Version installée", "Versión instalada", "Installierte Version"),
+    "Installa Window Widget": ("Install Window Widget", "Installer Window Widget", "Instalar Window Widget", "Window Widget installieren"),
+    "Aggiorna Window Widget": ("Update Window Widget", "Mettre à jour Window Widget", "Actualizar Window Widget", "Window Widget aktualisieren"),
+    "Window Widget verrà messo nella cartella dei programmi e si aprirà da solo, anche ogni volta che accendi il PC.": (
+        "Window Widget will be placed in your programs folder and will open by itself, also every time you turn on the PC.",
+        "Window Widget sera placé dans le dossier des programmes et s’ouvrira tout seul, aussi à chaque démarrage du PC.",
+        "Window Widget se guardará en la carpeta de programas y se abrirá solo, también cada vez que enciendas el PC.",
+        "Window Widget kommt in deinen Programmordner und öffnet sich von selbst, auch bei jedem Start des PCs."),
+    "Finita l'installazione puoi cancellare il file che hai scaricato.": (
+        "Once installed, you can delete the file you downloaded.", "Une fois l’installation terminée, vous pouvez supprimer le fichier téléchargé.",
+        "Cuando termine la instalación, puedes borrar el archivo descargado.", "Nach der Installation kannst du die heruntergeladene Datei löschen."),
+    "Installazione in corso…": ("Installing…", "Installation en cours…", "Instalando…", "Wird installiert…"),
+    "Installazione non riuscita. Chiudi Window Widget, se è aperto, e riprova.": (
+        "Installation failed. Close Window Widget if it is open and try again.", "Échec de l’installation. Fermez Window Widget s’il est ouvert et réessayez.",
+        "No se pudo instalar. Cierra Window Widget si está abierto e inténtalo de nuevo.", "Installation fehlgeschlagen. Schließe Window Widget, falls es offen ist, und versuche es erneut."),
     "Installa": ("Install", "Installer", "Instalar", "Installieren"),
     "Riprova": ("Try again", "Réessayer", "Reintentar", "Erneut versuchen"),
     "Premi Installa: Window Widget si riavvia da solo e i widget restano al loro posto.": (

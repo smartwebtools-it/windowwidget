@@ -7,7 +7,7 @@ import i18n
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
 
 APP = "Window Widget"
-VERSION = "1.2.1"
+VERSION = "1.3.0"
 WIN = sys.platform == "win32"
 
 
@@ -380,6 +380,121 @@ def set_autostart(on):
         pass
 
 
+# ---------- installazione ----------
+def home_dir():
+    """La cartella dei programmi dell'utente: non chiede l'amministratore e gli aggiornamenti restano automatici."""
+    return os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "Programs", APP)
+
+
+def home_exe(): return os.path.join(home_dir(), "WindowWidget.exe")
+def shortcut(): return os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~"), r"Microsoft\Windows\Start Menu\Programs", APP + ".lnk")
+def same(a, b): return os.path.normcase(os.path.realpath(a)) == os.path.normcase(os.path.realpath(b))
+def is_installed(): return same(sys.executable, home_exe())
+
+
+def installed_version():
+    """Versione gia' installata nella cartella dei programmi, oppure una stringa vuota."""
+    if not (WIN and os.path.isfile(home_exe())):
+        return ""
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, APPS) as k:
+            if same(winreg.QueryValueEx(k, "InstallLocation")[0], home_dir()):
+                return str(winreg.QueryValueEx(k, "DisplayVersion")[0])
+    except OSError:
+        pass
+    return ""
+
+
+def close_others(wait=8):
+    """Chiude le altre copie aperte di Window Widget (anche quelle vecchie nei Download). Le impostazioni sono gia' salvate."""
+    mine = {os.getpid(), os.getppid()}  # l'exe e' fatto di due processi: quello che lo apre e il programma vero
+    found = []
+    for p in psutil.process_iter(["pid", "name"]):
+        try:
+            if p.info["pid"] not in mine and (p.info["name"] or "").lower().startswith("windowwidget") and p.username() == psutil.Process().username():
+                found.append(p)
+        except psutil.Error:
+            pass
+    ids = {p.pid for p in found}
+    inner = []
+    for p in found:
+        try:
+            if p.ppid() in ids:
+                inner.append(p)
+        except psutil.Error:
+            pass
+    for group in (inner, found):  # prima il programma, cosi' chi lo ha aperto fa pulizia e si chiude da solo
+        for p in group:
+            try:
+                p.terminate()
+            except psutil.Error:
+                pass
+        _, found = psutil.wait_procs(found, timeout=wait if group is inner and inner else 3)
+        if not found:
+            return
+
+
+def make_shortcut():
+    """Collegamento nel menu Start: senza, il programma nella sua cartella non si troverebbe."""
+    import comtypes, comtypes.client
+    from comtypes.persist import IPersistFile
+    from comtypes.shelllink import IShellLinkW, ShellLink
+    comtypes.CoInitialize()
+    k = comtypes.client.CreateObject(ShellLink, interface=IShellLinkW)
+    k.SetPath(home_exe())
+    k.SetWorkingDirectory(home_dir())
+    k.SetIconLocation(home_exe(), 0)
+    k.SetDescription(APP)
+    os.makedirs(os.path.dirname(shortcut()), exist_ok=True)
+    k.QueryInterface(IPersistFile).Save(shortcut(), True)
+
+
+def install():
+    """Copia questo file nella cartella dei programmi. Se la copia fallisce, quello che c'era prima resta com'era."""
+    exe, new = home_exe(), home_exe() + ".new"
+    os.makedirs(home_dir(), exist_ok=True)
+    shutil.copyfile(sys.executable, new)
+    try:
+        if os.path.getsize(new) != os.path.getsize(sys.executable):
+            raise OSError("copia incompleta")
+        close_others()
+        if os.path.exists(exe):
+            swap_exe(new, exe)
+        else:
+            os.rename(new, exe)
+    except Exception:
+        try:
+            os.remove(new)
+        except OSError:
+            pass
+        raise
+    try:
+        make_shortcut()
+    except Exception:
+        pass  # il programma funziona lo stesso
+    return exe
+
+
+def drop_origin(path):
+    """Dopo un aggiornamento dalla versione che girava nei Download: il programma e' stato spostato, quindi il vecchio file si toglie."""
+    name = os.path.basename(path).lower()
+    if not (WIN and os.path.isabs(path) and name.startswith("windowwidget") and name.endswith(".exe")) or same(path, home_exe()):
+        return
+
+    def run():
+        for f in (path, path + ".old"):
+            for _ in range(20):
+                try:
+                    os.remove(f)
+                    break
+                except FileNotFoundError:
+                    break
+                except OSError:
+                    time.sleep(1)
+    threading.Thread(target=run, daemon=True).start()
+
+
 # ---------- disinstallazione ----------
 APPS = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\WindowWidget"
 
@@ -420,9 +535,13 @@ def remove_all(cfg):
         winreg.DeleteKey(winreg.HKEY_CURRENT_USER, APPS)
     except OSError:
         pass
-    # un programma aperto non puo' cancellarsi: lo fa Windows appena si e' chiuso
-    env = {**os.environ, "WW_EXE": sys.executable}
-    subprocess.Popen('cmd /d /c for /l %i in (1,1,60) do @if exist "%WW_EXE%" (ping -n 2 127.0.0.1 >nul & del /f /q "%WW_EXE%" "%WW_EXE%.old" 2>nul)',
+    try:
+        os.remove(shortcut())
+    except OSError:
+        pass
+    # un programma aperto non puo' cancellarsi: lo fa Windows appena si e' chiuso. La cartella si toglie solo se e' vuota
+    env = {**os.environ, "WW_EXE": sys.executable, "WW_DIR": home_dir() if is_installed() else os.path.join(tempfile.gettempdir(), "WindowWidget-niente")}
+    subprocess.Popen('cmd /d /c for /l %i in (1,1,60) do @if exist "%WW_EXE%" (ping -n 2 127.0.0.1 >nul & del /f /q "%WW_EXE%" "%WW_EXE%.old" 2>nul) & rd "%WW_DIR%" 2>nul',
                      env=env, cwd=tempfile.gettempdir(), creationflags=0x08000000, close_fds=True)
 
 

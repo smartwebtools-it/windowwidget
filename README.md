@@ -5,6 +5,9 @@ Un progetto di [Smart Web Tools](https://smartwebtools.dev).
 
 **[Scarica WindowWidget.exe](../../releases/latest/download/WindowWidget.exe)** (Windows 10 e 11, 64 bit)
 
+Apri il file scaricato e premi **Installa**: il programma va nella cartella dei programmi (`%LOCALAPPDATA%\Programs\Window Widget`), si apre da solo e parte con Windows.
+Poi puoi cancellare il file scaricato: i widget continuano a funzionare.
+
 - **Aggiungi**: nella galleria premi «Aggiungi al desktop» sotto il widget che ti piace.
 - **Sposta**: trascina il widget con il mouse.
 - **Personalizza**: clic destro sul widget, poi «Impostazioni widget».
