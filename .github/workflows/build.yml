@@ -81,7 +81,7 @@ jobs:
           function Attendi($cosa, $sec, $come) { for ($i = 0; $i -lt $sec; $i++) { if (& $come) { Write-Host "OK  $cosa"; return }; Start-Sleep 1 }; Write-Host "NO  $cosa"; Get-Process WindowWidget* -ErrorAction SilentlyContinue | Format-Table Id, Path; exit 1 }
           function Aperti { @(Get-Process -Name 'WindowWidget*' -ErrorAction SilentlyContinue | ForEach-Object Path | Sort-Object -Unique) }
           function Avvio { (Get-ItemProperty $run -ErrorAction SilentlyContinue).WindowWidget }
-          function Pulito { -not (Test-Path $casa) -and -not (Test-Path $lnk) -and -not (Test-Path $un) -and -not (Avvio) -and -not (Test-Path "$env:APPDATA\WindowWidget") -and (Aperti).Count -eq 0 }
+          function Pulito { -not (Test-Path $casa) -and -not (Test-Path $lnk) -and -not (Test-Path $un) -and -not (Avvio) -and -not (Test-Path "$env:APPDATA\WindowWidget") -and @(Aperti).Count -eq 0 }
           mkdir "scaricati & prova" | Out-Null; $giu = "$pwd\scaricati & prova"
 
           Write-Host '--- 1. la versione 1.2.1 aperta dai Download, poi si installa quella nuova'
@@ -92,7 +92,7 @@ jobs:
           Set-Content "$env:APPDATA\WindowWidget\segno.txt" 'resto qui'
           Copy-Item dist\WindowWidget.exe "$giu\WindowWidget.exe"
           Start-Process "$giu\WindowWidget.exe" -ArgumentList '--yes'
-          Attendi 'gira solo quella installata' 90 { $a = Aperti; $a.Count -eq 1 -and $a[0] -eq $exe }
+          Attendi 'gira solo quella installata' 90 { $a = @(Aperti); $a.Count -eq 1 -and $a[0] -eq $exe }
           Attendi 'parte con Windows dalla cartella dei programmi' 30 { (Avvio) -eq "`"$exe`" --background" }
           Attendi 'App installate' 30 { (Get-ItemProperty $un).InstallLocation -eq $casa }
           Attendi 'menu Start' 5 { (Test-Path $lnk) -and (New-Object -ComObject WScript.Shell).CreateShortcut($lnk).TargetPath -eq $exe }
@@ -102,14 +102,14 @@ jobs:
           Remove-Item "$giu\*" -Force
           Get-Process WindowWidget* | Stop-Process -Force; Start-Sleep 3
           Start-Process $exe -ArgumentList '--background'
-          Attendi 'riparte come all''accensione del PC' 60 { $a = Aperti; $a.Count -eq 1 -and $a[0] -eq $exe }
+          Attendi 'riparte come all''accensione del PC' 60 { $a = @(Aperti); $a.Count -eq 1 -and $a[0] -eq $exe }
           Start-Sleep 4
 
           Write-Host '--- 3. riaprendo il file scaricato si apre quella installata'
           Copy-Item dist\WindowWidget.exe "$giu\WindowWidget.exe"
           Start-Process "$giu\WindowWidget.exe"
           Start-Sleep 12
-          Attendi 'nessuna seconda copia' 20 { $a = Aperti; $a.Count -eq 1 -and $a[0] -eq $exe }
+          Attendi 'nessuna seconda copia' 20 { $a = @(Aperti); $a.Count -eq 1 -and $a[0] -eq $exe }
 
           Write-Host '--- 4. disinstallazione'
           Start-Process $exe -ArgumentList '--uninstall','--yes'
@@ -120,8 +120,8 @@ jobs:
           Copy-Item dist\WindowWidget.exe "$giu\WindowWidget (1).exe"
           Set-Content "$giu\WindowWidget (1).exe.old" 'vecchio'; Set-Content "$giu\foto.txt" 'altro file'
           Start-Process "$giu\WindowWidget (1).exe" -ArgumentList '--updated'
-          Attendi 'si sposta da sola' 90 { $a = Aperti; $a.Count -eq 1 -and $a[0] -eq $exe }
-          Attendi 'nei Download resta solo il resto' 40 { (Get-ChildItem $giu).Name -join ',' -eq 'foto.txt' }
+          Attendi 'si sposta da sola' 90 { $a = @(Aperti); $a.Count -eq 1 -and $a[0] -eq $exe }
+          Attendi 'nei Download resta solo il resto' 40 { (@(Get-ChildItem $giu).Name -join ',') -eq 'foto.txt' }
           Start-Process $exe -ArgumentList '--uninstall','--yes'
           Attendi 'non resta niente' 90 { Pulito }
 
