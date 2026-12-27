@@ -1042,7 +1042,7 @@ class UpdateDialog(Dialog):
         self.buttons(T("Installa"), self.go)
         self.no = self.ok.parentWidget().findChildren(QPushButton)[0]
         self.u.changed.connect(self.show_state)
-        if self.u.state not in ("new", "loading"):
+        if self.u.state != "loading":  # si ricontrolla sempre: nel frattempo puo' essere uscita una versione ancora piu' nuova
             self.u.check()
         self.show_state()
 
@@ -2135,6 +2135,11 @@ def selftest(qt, out):
                                    ("dispositivi", not app.sources["devices"].error), ("meteo", app.weather.get(CITY)[0]), ("dimensioni", wrong == []), ("ritorno dei widget", lost == [])) if not ok]
         if extra and (not app.store.have or len(app.store.have) != len(app.store.downloaded())):
             bad.append("store")
+        for i in app.store.have:  # i widget che hanno una prova loro
+            try:
+                getattr(sys.modules.get("ww_" + i) or app.store.load(i), "check", lambda: None)()
+            except Exception as e:
+                bad.append(f"{i}: {e!r}")
         if WIN and store.unseal(store.seal("prova àè")) != "prova àè":
             bad.append("password")
         log.append(f"NON FUNZIONA: {bad}" if bad else "FINITO")
