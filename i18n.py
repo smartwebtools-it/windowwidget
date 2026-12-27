@@ -310,6 +310,11 @@ TEXTS = {
     "I widget disponibili": ("Available widgets", "Les widgets disponibles", "Widgets disponibles", "Verfügbare Widgets"),
     "Come funziona": ("How it works", "Comment ça marche", "Cómo funciona", "So funktioniert es"),
     "Aggiungi": ("Add", "Ajouter", "Añadir", "Hinzufügen"),
+    "Nei widget salvati premi «Aggiungi al desktop». Altri li scarichi dal Widget Store.": (
+        "In Saved widgets press “Add to desktop”. Get more from the Widget Store.",
+        "Dans Widgets enregistrés, cliquez sur « Ajouter au bureau ». D’autres sont dans le Widget Store.",
+        "En Widgets guardados pulsa «Añadir al escritorio». Descarga más en el Widget Store.",
+        "Unter Gespeicherte Widgets „Zum Desktop hinzufügen“ drücken. Weitere gibt es im Widget Store."),
     "Nella galleria premi «Aggiungi al desktop» sotto il widget che ti piace.": (
         "In the gallery, press “Add to desktop” under the widget you like.",
         "Dans la galerie, appuyez sur « Ajouter au bureau » sous le widget choisi.",
@@ -376,6 +381,16 @@ TEXTS = {
     "Window Widget resta attivo qui, vicino all'orologio.": (
         "Window Widget keeps running here, near the clock.", "Window Widget reste actif ici, près de l’horloge.",
         "Window Widget sigue activo aquí, junto al reloj.", "Window Widget läuft hier neben der Uhr weiter."),
+    # versione 1.4: Widget Store
+    "Widget salvati": ("Saved widgets", "Widgets enregistrés", "Widgets guardados", "Gespeicherte Widgets"),
+    "Widget Store": ("Widget Store", "Widget Store", "Widget Store", "Widget Store"),
+    "Sul desktop": ("On the desktop", "Sur le bureau", "En el escritorio", "Auf dem Desktop"),
+    "Carico i widget…": ("Loading widgets…", "Chargement des widgets…", "Cargando widgets…", "Widgets werden geladen…"),
+    "Scarica": ("Download", "Télécharger", "Descargar", "Herunterladen"),
+    "Scarico…": ("Downloading…", "Téléchargement…", "Descargando…", "Lädt…"),
+    "Elimina dal PC": ("Delete from PC", "Supprimer du PC", "Eliminar del PC", "Vom PC löschen"),
+    "Non sono riuscito a scaricarlo.": ("Could not download it.", "Le téléchargement a échoué.", "No se pudo descargar.", "Herunterladen fehlgeschlagen."),
+    "Aggiorna Window Widget per usarlo": ("Update Window Widget to use it", "Mettez à jour Window Widget", "Actualiza Window Widget para usarlo", "Window Widget dafür aktualisieren"),
 }
 
 

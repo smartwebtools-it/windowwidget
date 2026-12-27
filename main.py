@@ -8,12 +8,13 @@ from PySide6.QtWidgets import (QAbstractButton, QApplication, QButtonGroup, QCol
                                QHBoxLayout, QLabel, QLayout, QLineEdit, QListWidget, QListWidgetItem, QMenu, QProgressBar, QPushButton, QScrollArea, QSlider,
                                QSpinBox, QStackedWidget, QSystemTrayIcon, QVBoxLayout, QWidget)
 
-import core, i18n, shell
+import core, i18n, shell, store
 from core import APP, WIN, Config, System, Updater, Weather
 from i18n import T
 from sources import Clips, Devices, Disks, Media, Mixer
 from widgets import ACCENTS, KINDS, PALETTE, Ctx, font
 
+sys.modules.setdefault("main", sys.modules[__name__])  # i widget dello store usano i riquadri di questo file, anche dentro l'exe
 BLUE = "#2F7DF6"
 CSS = """
 * { font-family: "Segoe UI", "Inter", "Open Sans"; font-size: 14px; color: #FFFFFF; }
@@ -409,6 +410,14 @@ class DesktopWidget(QWidget):
         e.accept()
         self.app.relayout(self.o)
 
+    def mouseDoubleClickEvent(self, e):
+        t = self.target(e.position()) if e.button() == Qt.LeftButton else None
+        if t and self.kind.double(t[1], self.o, self.state, self.app):
+            self.drag = None
+            self.update()
+        else:
+            super().mouseDoubleClickEvent(e)
+
     def contextMenuEvent(self, e):
         m = QMenu()
         m.setStyleSheet(CSS)
@@ -557,9 +566,9 @@ def size_choices(kind):
 class FolderPick(QWidget):
     chosen = Signal(str)
 
-    def __init__(self, folder=""):
+    def __init__(self, folder="", photos=True):
         super().__init__()
-        self.folder = folder
+        self.folder, self.photos = folder, photos
         h = QHBoxLayout(self)
         h.setContentsMargins(0, 0, 0, 0)
         h.setSpacing(12)
@@ -571,6 +580,9 @@ class FolderPick(QWidget):
         self.show_name()
 
     def show_name(self):
+        if self.folder and not self.photos:
+            self.lab.setText(os.path.basename(self.folder) or self.folder)
+            return
         n = len(KINDS["foto"].files(self.folder)) if self.folder else 0
         self.lab.setText(f"{os.path.basename(self.folder) or self.folder}: {n} {T('foto')}" if self.folder else T("Nessuna cartella scelta"))
 
@@ -728,8 +740,13 @@ class AddDialog(Dialog):
     def __init__(self, app, kind):
         super().__init__({"meteo": T("In quale città sei?"), "foto": T("Quali foto vuoi vedere?"), "app": T("Quali app vuoi a portata di mano?")}.get(kind.id, T(kind.name)), 480)
         self.kind, self.o = kind, kind.defaults()
-        self.steps = QStackedWidget()
+        self.steps, self.asks = QStackedWidget(), []
         self.v.addWidget(self.steps)
+        for title, w, ready in kind.steps(app, self.o, self.put):
+            self.asks.append((title, ready))
+            self.steps.addWidget(w)
+        if self.asks:
+            self.head.setText(self.asks[0][0])
         if kind.id == "meteo":
             w = QWidget()
             v = QVBoxLayout(w)
@@ -794,13 +811,26 @@ class AddDialog(Dialog):
 
     def check(self):
         self.ok.setText(T("Aggiungi" if self.last() else "Continua"))
-        self.ok.setEnabled(self.last() or bool(self.o.get({"meteo": "city", "foto": "photo", "app": "apps"}[self.kind.id])))
+        self.ok.setEnabled(self.last() or bool(self.asks[self.steps.currentIndex()][1]() if self.asks else
+                                               self.o.get({"meteo": "city", "foto": "photo", "app": "apps"}[self.kind.id])))
 
     def go(self):
         if self.last():
             self.accept()
             return
+        w = self.steps.currentWidget()
+        if hasattr(w, "leave"):  # il riquadro ha qualcosa da controllare prima di andare avanti
+            self.ok.setEnabled(False)
+            w.leave(lambda good: self.next() if good else self.check())
+        else:
+            self.next()
+
+    def next(self):
         self.steps.setCurrentIndex(self.steps.currentIndex() + 1)
+        if self.asks and not self.last():
+            self.head.setText(self.asks[self.steps.currentIndex()][0])
+            self.check()
+            return
         if self.kind.id == "app":  # parte dalla dimensione piu' piccola in cui ci stanno tutte
             n = len(self.o["apps"])
             z = "s" if n <= 8 else "m" if n <= 18 else "l"
@@ -913,7 +943,7 @@ class EditDialog(Dialog):
         elif x.typ == "color":
             w = self.colors(x.key, [c for c, _ in PALETTE], [n for _, n in PALETTE])
         else:
-            w = FolderPick(cur)
+            w = FolderPick(cur, x.typ != "dir")
             w.chosen.connect(lambda d: self.put(x.key, d))
         self.whens.append((self.row(x.name, w), x.when))
 
@@ -1222,7 +1252,7 @@ class Main(QWidget):
         g.setHorizontalSpacing(24)
         g.setVerticalSpacing(12)
         for i, (a, b) in enumerate((
-                ("Aggiungi", "Nella galleria premi «Aggiungi al desktop» sotto il widget che ti piace."),
+                ("Aggiungi", "Nei widget salvati premi «Aggiungi al desktop». Altri li scarichi dal Widget Store."),
                 ("Sposta", "Trascinalo con il mouse: resta dove lo lasci, anche dopo un riavvio."),
                 ("Personalizza", "Clic destro sul widget e scegli «Impostazioni widget»: colori, dimensione e contenuti."),
                 ("Sempre attivo", "Parte da solo con Windows. Puoi disattivarlo nelle impostazioni."))):
@@ -1256,7 +1286,7 @@ class Main(QWidget):
         top = self.bar()
         top.addSpacing(18)
         g = QButtonGroup(w)
-        for p, s in (("gallery", "Galleria"), ("mine", "I miei widget"), ("settings", "Impostazioni")):
+        for p, s in (("gallery", "Widget salvati"), ("store", "Widget Store"), ("mine", "Sul desktop"), ("settings", "Impostazioni")):
             b = button(T(s), "nav")
             b.setCheckable(True)
             b.setChecked(p == self.page)
@@ -1281,14 +1311,77 @@ class Main(QWidget):
             box.setContentsMargins(28, 0, 28, 8)
             box.addWidget(f)
             v.addLayout(box)
-        v.addWidget({"gallery": self.gallery, "mine": self.mine, "settings": self.settings}[self.page](), 1)
+        v.addWidget({"gallery": self.gallery, "store": self.shop, "mine": self.mine, "settings": self.settings}[self.page](), 1)
         self.lay.addWidget(w)
 
     def go(self, page):
+        if page != self.page:
+            self.query = ""
         self.page = page
+        if page == "store":
+            self.app.store.refresh()
         self.build()
 
-    def gallery(self):
+    def gallery(self): return self.shelf([(k, self.card(k), f"{T(k.name)} {T(k.desc)} {T(k.words)}") for k in KINDS.values()])
+
+    def shop(self):
+        s = self.app.store
+        if not s.items:
+            box = QWidget()
+            v = QVBoxLayout(box)
+            v.setContentsMargins(28, 60, 28, 24)
+            v.setSpacing(16)
+            v.setAlignment(Qt.AlignTop)
+            bad = s.state == "error"
+            v.addWidget(label(T("Connessione assente. Controlla internet e riprova." if bad else "Carico i widget…" if s.state != "ok" else "Nessun widget trovato"), "lead"), 0, Qt.AlignHCenter)
+            if bad:
+                v.addWidget(button(T("Riprova"), "blue", s.refresh), 0, Qt.AlignHCenter)
+            return box
+        return self.shelf([(a, self.shop_card(a), f"{store.local(a['name'])} {store.local(a['desc'])} {store.local(a['words']) if 'words' in a else ''}") for a in s.items])
+
+    def shop_card(self, a):
+        s, i = self.app.store, a["id"]
+        f = QFrame(objectName="card")
+        v = QVBoxLayout(f)
+        v.setContentsMargins(16, 16, 16, 16)
+        v.setSpacing(4)
+        pic = QLabel()
+        pic.setFixedHeight(190)
+        pic.setAlignment(Qt.AlignCenter)
+        pm = QPixmap()
+        if pm.loadFromData(s.picture(a) or b""):
+            r = self.devicePixelRatioF()
+            pm = pm.scaled(QSize(round(250 * r), round(184 * r)), Qt.KeepAspectRatio, Qt.SmoothTransformation)
+            pm.setDevicePixelRatio(r)
+            pic.setPixmap(pm)
+        v.addWidget(pic)
+        v.addSpacing(8)
+        v.addWidget(label(store.local(a["name"]), "h3"))
+        d = label(store.local(a["desc"]), "dim", True)
+        d.setMinimumHeight(58)
+        d.setAlignment(Qt.AlignTop)
+        v.addWidget(d)
+        v.addSpacing(8)
+        if i in s.busy:
+            b = button(T("Scarico…"), "blue")
+            b.setEnabled(False)
+        elif s.too_new(a):
+            b = button(T("Aggiorna Window Widget per usarlo"), "", self.app.check_updates)
+        elif i not in s.have or i not in KINDS or s.newer(a):
+            b = button(T("Riprova" if i in s.bad else "Scarica" if i not in KINDS else "Aggiorna"), "blue", lambda: s.get(a))
+        else:
+            b = button(T("Aggiungi al desktop"), "blue", lambda: self.app.add(i))
+        v.addWidget(b)
+        if i in s.bad:
+            v.addWidget(label(T("Non sono riuscito a scaricarlo."), "dim", True))
+        elif i in KINDS and i in s.have:
+            v.addWidget(button(T("Elimina dal PC"), "flat", lambda: self.app.drop_kind(i)))
+        else:
+            v.addSpacing(42)
+        return f
+
+    def shelf(self, cards):
+        """La barra di ricerca e le schede sotto: la stessa per i widget salvati e per lo store."""
         w = QWidget(objectName="page")
         v = QVBoxLayout(w)
         v.setContentsMargins(28, 8, 18, 0)
@@ -1317,7 +1410,7 @@ class Main(QWidget):
         self.grid.setSpacing(16)
         self.grid.setAlignment(Qt.AlignTop)
         v.addWidget(scroll(inner), 1)
-        self.cards = [(k, self.card(k)) for k in KINDS.values()]
+        self.cards = cards
         self.none = label(T("Nessun widget trovato"), "dim")
         self.cols = 0
         self.filter(self.query)
@@ -1351,8 +1444,7 @@ class Main(QWidget):
     def filter(self, s):
         self.query = s
         words = s.lower().split()
-        self.shown = [c for k, c in self.cards
-                      if all(x in f"{T(k.name)} {T(k.desc)} {T(k.words)}".lower() for x in words)]
+        self.shown = [c for _, c, text in self.cards if all(x in text.lower() for x in words)]
         self.arrange()
 
     def arrange(self):
@@ -1361,7 +1453,7 @@ class Main(QWidget):
         n = self.cols = 3 if self.width() >= 960 else 2
         for i in range(3):
             self.grid.setColumnStretch(i, 1 if i < n else 0)
-        for _, c in self.cards:
+        for _, c, _ in self.cards:
             c.setVisible(c in self.shown)
         for i, c in enumerate(self.shown):
             self.grid.addWidget(c, i // n, i % n)
@@ -1371,7 +1463,7 @@ class Main(QWidget):
 
     def resizeEvent(self, e):
         super().resizeEvent(e)
-        if self.app.cfg.data["welcomed"] and self.page == "gallery" and self.cols != (3 if self.width() >= 960 else 2):
+        if self.app.cfg.data["welcomed"] and (self.page == "gallery" or self.page == "store" and self.app.store.items) and self.cols != (3 if self.width() >= 960 else 2):
             self.arrange()
 
     def mine(self):
@@ -1447,20 +1539,27 @@ class App:
         self.updater, self.icons = Updater(), {}
         self.sources = {"media": Media(), "mixer": Mixer(), "disks": Disks(), "devices": Devices(), "clips": Clips()}
         self.apps, self.app_icons = None, {}
-        good = []
-        for c in cfg.data["widgets"]:
+        self.store = store.Store(os.path.join(os.path.dirname(cfg.path), "store"))
+        for i in self.store.downloaded():
+            self.load_kind(i)
+        good, waiting = [], []
+        for c in cfg.data["widgets"] + [c for c in cfg.data.get("waiting") or [] if isinstance(c, dict)]:
             if c["kind"] in KINDS:  # aggiunge le opzioni nate con versioni nuove
                 c["opts"] = KINDS[c["kind"]].upgrade(c.get("opts") if isinstance(c.get("opts"), dict) else {})
                 c.setdefault("id", core.new_id())
                 c["x"], c["y"] = int(c.get("x") or 0), int(c.get("y") or 0)
                 good.append(c)
-        cfg.data["widgets"] = good
+            else:  # widget dello store che adesso non si carica: non si perde, si aspetta
+                waiting.append(c)
+        cfg.data["widgets"], cfg.data["waiting"] = good, waiting
         for c in good:
             self.spawn(c)
         self.use_sources()
         self.system.tick.connect(self.tick)
         for name, s in self.sources.items():
-            s.changed.connect(lambda n=name: [w.update() for w in self.live.values() if w.kind.source == n])
+            self.link(name, s)
+        self.store.changed.connect(lambda: self.rebuild() if self.main.page == "store" else None)
+        self.store.installed.connect(self.got_kind)
         self.updater.changed.connect(self.news)
         self.updater.ready.connect(self.restart)
         self.weather.changed.connect(self.refresh)
@@ -1491,6 +1590,59 @@ class App:
         self.updater.begin()
         if show or not cfg.data["welcomed"]:
             self.show_main()
+
+    # widget dello store
+    def link(self, name, s):
+        s.changed.connect(lambda: [w.update() for w in self.live.values() if w.kind.source == name])
+
+    def load_kind(self, i):
+        """Porta un widget scaricato tra quelli disponibili."""
+        try:
+            m = self.store.load(i)
+            made = {n: make(self) for n, make in getattr(m, "SOURCES", {}).items()}
+        except Exception as e:
+            self.store.have.pop(i, None)
+            self.store_error = f"{i}: {e!r}"
+            return False
+        for n, s in made.items():
+            if n in self.sources:
+                self.sources[n].want(False)
+            self.sources[n] = s
+            if hasattr(self, "main"):
+                self.link(n, s)
+        KINDS[i] = m.KIND
+        return True
+
+    def got_kind(self, i):
+        fresh = i not in KINDS
+        if self.dialog and self.dialog.conf["kind"] == i:
+            self.dialog.close()
+        if not self.load_kind(i):
+            self.store.bad.add(i)
+        else:
+            back = [c for c in self.cfg.data["waiting"] if c["kind"] == i]
+            self.cfg.data["waiting"] = [c for c in self.cfg.data["waiting"] if c["kind"] != i]
+            for c in back + [c for c in self.cfg.data["widgets"] if c["kind"] == i]:
+                c["opts"] = KINDS[i].upgrade(c.get("opts") or {})
+            self.cfg.data["widgets"] += back
+            for c in back:
+                self.spawn(c)
+            for c in [c for c in self.cfg.data["widgets"] if c["kind"] == i and c not in back]:
+                self.respawn(c["id"])
+            self.use_sources()
+            self.cfg.save()
+            if fresh and not back and getattr(KINDS[i], "guide", False):  # chi ha una guida la apre appena scaricato
+                QTimer.singleShot(0, lambda: self.add(i))
+        self.rebuild()
+
+    def drop_kind(self, i):
+        for c in [c for c in self.cfg.data["widgets"] if c["kind"] == i]:
+            self.remove(c["id"])
+        k = KINDS.pop(i, None)
+        if k and k.source in self.sources:
+            self.sources.pop(k.source).want(False)
+        self.store.drop(i)
+        self.rebuild()
 
     def uninstall(self, sure=False):
         if not sure:
@@ -1814,7 +1966,16 @@ def selftest(qt, out):
     test_photos(photos)
     cfg = Config(tempfile.mkdtemp())
     cfg.data["autostart"] = False
+    extra = "--store" in sys.argv
+    if extra:  # i widget dello store presi da una cartella, passando per lo stesso scaricamento
+        store.BASE = QUrl.fromLocalFile(os.path.abspath(sys.argv[sys.argv.index("--store") + 1])).toString() + "/"
+        s = store.Store(os.path.join(os.path.dirname(cfg.path), "store"))
+        s._refresh()
+        for a in s.items:
+            s.save(a, store.fetch(a["file"]))
+        log.append(f"store: {s.state}, {[a['id'] for a in s.items]}")
     app = App(qt, cfg)
+    log.append(f"caricati dallo store={sorted(app.store.have)} errore={getattr(app, 'store_error', '')}")
 
     wrong = lost = None
 
@@ -1830,7 +1991,7 @@ def selftest(qt, out):
                 o = k.defaults()
                 o.update({"size": z} if z else {})
                 o.update({"meteo": {"city": CITY, "uv": True, "feels": True}, "foto": {"folder": photos}, "dischi": {"used": True},
-                          "note": {"notes": ["Comprare il latte"]},
+                          "note": {"notes": ["Comprare il latte"]}, "cartella": {"dir": photos},
                           "app": {"apps": [{"id": a["id"], "name": a["name"]} for a in app.all_apps()[:{"s": 6, "m": 14, "l": 30}.get(z, 0)]]}}.get(k.id, {}))
                 x, y = app.free_spot(*k.size(o))
                 c = {"id": core.new_id(), "kind": k.id, "x": x, "y": y, "opts": o}
@@ -1850,6 +2011,12 @@ def selftest(qt, out):
 
     def step2():
         app.main.grab().save(f"{out}/2-galleria.png")
+        if extra:
+            app.store._refresh()
+            for a in app.store.items:
+                app.store.picture(a)
+            app.main.go("store")
+            QTimer.singleShot(1500, lambda: app.main.grab().save(f"{out}/2-store.png"))
         pm = QPixmap(440, 5 * 156)
         pm.fill(QColor("#101216"))
         p = QPainter(pm)
@@ -1964,6 +2131,8 @@ def selftest(qt, out):
             bad = [n for n, ok in (("app", len(app.all_apps()) > 5), ("icone", sum(v is not None for v in app.app_icons.values()) > 5),
                                    ("appunti", "Primo testo copiato" in clips and "password-segreta" not in clips),
                                    ("dispositivi", not app.sources["devices"].error), ("meteo", app.weather.get(CITY)[0]), ("dimensioni", wrong == []), ("ritorno dei widget", lost == [])) if not ok]
+        if extra and (not app.store.have or len(app.store.have) != len(app.store.downloaded())):
+            bad.append("store")
         log.append(f"NON FUNZIONA: {bad}" if bad else "FINITO")
         with open(f"{out}/esito.txt", "w", encoding="utf-8") as f:
             f.write("\n".join(log) + "\n")

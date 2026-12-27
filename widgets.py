@@ -193,6 +193,14 @@ class Kind:
 
     def scroll(self, st, step): return False
 
+    def click(self, act, o, st, app): return False
+
+    def double(self, act, o, st, app): return False
+
+    def steps(self, app, o, put):
+        """Quello che il widget chiede prima di andare sul desktop: [(titolo, riquadro, funzione che dice se si puo' continuare)]."""
+        return []
+
     def menu(self, act, o, st, app):
         """Voci in piu' del tasto destro: (elenco, vero se sostituiscono quelle normali)."""
         return [], False
