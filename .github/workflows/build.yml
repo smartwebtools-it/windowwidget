@@ -1,6 +1,11 @@
 name: Crea WindowWidget.exe
 on:
   workflow_dispatch:
+    inputs:
+      pubblica:
+        description: Pubblica nelle Release se le prove vanno bene
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -15,7 +20,7 @@ jobs:
       - run: pip install -r requirements.txt
       - run: python make_icon.py
       - name: Crea il programma
-        run: pyinstaller --noconfirm --onefile --windowed --name WindowWidget --icon icon.ico --version-file version.txt main.py
+        run: pyinstaller --noconfirm --onefile --windowed --name WindowWidget --icon icon.ico --version-file version.txt --hidden-import imaplib --hidden-import email.header --hidden-import email.utils --hidden-import email.parser --hidden-import stat main.py
       - uses: actions/upload-artifact@v4
         with:
           name: programma
@@ -49,7 +54,9 @@ jobs:
         run: |
           $m = Start-Process python -ArgumentList 'test/player.py','copertina.png' -PassThru -RedirectStandardOutput player.txt -RedirectStandardError player-errori.txt -WindowStyle Hidden
           Start-Sleep 8
-          $p = Start-Process dist\WindowWidget.exe -ArgumentList '--selftest','prova' -PassThru
+          git clone -q https://github.com/smartwebtools-it/windowwidget-store negozio
+          git -C negozio log -1 --format=%h
+          $p = Start-Process dist\WindowWidget.exe -ArgumentList '--selftest','prova','--store','negozio' -PassThru
           if (-not $p.WaitForExit(180000)) { $p.Kill(); Write-Host 'Troppo lento o bloccato'; exit 1 }
           Get-Content prova\esito.txt
           Write-Host '--- lettore'; Get-Content player.txt -TotalCount 5; Get-Content player-errori.txt
@@ -161,6 +168,7 @@ jobs:
 
   pubblica:
     needs: prova
+    if: inputs.pubblica
     runs-on: ubuntu-latest
     permissions:
       contents: write
