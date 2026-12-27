@@ -2135,6 +2135,8 @@ def selftest(qt, out):
                                    ("dispositivi", not app.sources["devices"].error), ("meteo", app.weather.get(CITY)[0]), ("dimensioni", wrong == []), ("ritorno dei widget", lost == [])) if not ok]
         if extra and (not app.store.have or len(app.store.have) != len(app.store.downloaded())):
             bad.append("store")
+        if WIN and store.unseal(store.seal("prova àè")) != "prova àè":
+            bad.append("password")
         log.append(f"NON FUNZIONA: {bad}" if bad else "FINITO")
         with open(f"{out}/esito.txt", "w", encoding="utf-8") as f:
             f.write("\n".join(log) + "\n")
