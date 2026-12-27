@@ -2007,16 +2007,18 @@ def selftest(qt, out):
             d.setData('application/x-qt-windows-mime;value="ExcludeClipboardContentFromMonitorProcessing"', b"1")
             QApplication.clipboard().setMimeData(d)
         QTimer.singleShot(6000, secret)
+        if extra:  # la finestra dello store, finche' e' aperta
+            QTimer.singleShot(500, lambda: app.main.go("store"))
+
+            def shop():
+                app.main.grab().save(f"{out}/2-store.png")
+                log.append(f"finestra dello store: schede={len(app.main.cards)} anteprime={len(app.store.pics)}")
+                app.main.go("gallery")
+            QTimer.singleShot(7000, shop)
         QTimer.singleShot(9000, step2)
 
     def step2():
         app.main.grab().save(f"{out}/2-galleria.png")
-        if extra:
-            app.store._refresh()
-            for a in app.store.items:
-                app.store.picture(a)
-            app.main.go("store")
-            QTimer.singleShot(1500, lambda: app.main.grab().save(f"{out}/2-store.png"))
         pm = QPixmap(440, 5 * 156)
         pm.fill(QColor("#101216"))
         p = QPainter(pm)
