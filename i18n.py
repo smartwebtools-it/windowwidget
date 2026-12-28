@@ -495,6 +495,17 @@ TEXTS = {
     "Ti ascolto: di' «rimanda»": ("Listening: say “snooze”", "Je vous écoute : dites « reporte »", "Te escucho: di «aplaza»", "Ich höre zu: sag „später“"),
     "Non riesco ad ascoltarti. Controlla il microfono nelle impostazioni di Windows.": ("I can't hear you. Check the microphone in Windows settings.", "Je ne vous entends pas. Vérifiez le micro dans les paramètres Windows.", "No puedo oírte. Revisa el micrófono en la configuración de Windows.", "Ich kann dich nicht hören. Prüfe das Mikrofon in den Windows-Einstellungen."),
     "Rimanda di 10 minuti": ("Snooze for 10 minutes", "Reporter de 10 minutes", "Aplazar 10 minutos", "Um 10 Minuten verschieben"),
+    # versione 2.2
+    "Avviso sotto il 20%": ("Warning below 20%", "Alerte sous 20 %", "Aviso por debajo del 20 %", "Warnung unter 20 %"),
+    "Ciao, sono la tua batteria": ("Hi, I'm your battery", "Bonjour, je suis votre batterie", "Hola, soy tu batería", "Hallo, ich bin dein Akku"),
+    "Non farmi spegnere, per favore: non voglio andare allo 0%!": ("Please don't let me die: I don't want to reach 0%!", "Ne me laissez pas m’éteindre, s’il vous plaît : je ne veux pas tomber à 0 % !", "No dejes que me apague, por favor: ¡no quiero llegar al 0 %!", "Lass mich bitte nicht ausgehen: Ich will nicht auf 0 % fallen!"),
+    "Attiva risparmio energetico": ("Turn on energy saver", "Activer l’économie d’énergie", "Activar ahorro de energía", "Energiesparmodus einschalten"),
+    "Ignora": ("Ignore", "Ignorer", "Ignorar", "Ignorieren"),
+    "Non aggiorni Window Widget da {} giorni": ("You haven't updated Window Widget for {} days", "Window Widget n’a pas été mis à jour depuis {} jours", "No actualizas Window Widget desde hace {} días", "Window Widget wurde seit {} Tagen nicht aktualisiert"),
+    "Ti consiglio di aggiornare, per avere i nuovi widget e correggere errori di sicurezza o di funzionamento.": ("I recommend updating, to get the new widgets and fix security or operating errors.", "Je vous conseille de mettre à jour, pour avoir les nouveaux widgets et corriger des erreurs de sécurité ou de fonctionnement.", "Te aconsejo actualizar, para tener los nuevos widgets y corregir errores de seguridad o de funcionamiento.", "Ich empfehle ein Update: Es bringt neue Widgets und behebt Sicherheits- und Funktionsfehler."),
+    "Vuoi attivare gli aggiornamenti automatici di Window Widget?": ("Do you want to turn on automatic updates for Window Widget?", "Voulez-vous activer les mises à jour automatiques de Window Widget ?", "¿Quieres activar las actualizaciones automáticas de Window Widget?", "Möchtest du automatische Updates für Window Widget einschalten?"),
+    "Sì": ("Yes", "Oui", "Sí", "Ja"),
+    "No": ("No", "Non", "No", "Nein"),
 }
 
 

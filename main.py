@@ -1172,6 +1172,34 @@ class PriorityDialog(Dialog):
         self.buttons(T("Attiva"), self.accept)
 
 
+class Popup(Dialog):
+    """Un avviso sopra tutte le finestre: non ruba la tastiera a chi sta scrivendo."""
+
+    def __init__(self, title, words, yes, no, slot, pic=None):
+        super().__init__(title, 460)
+        self.head.setWordWrap(True)
+        self.setWindowFlag(Qt.WindowStaysOnTopHint)
+        self.setAttribute(Qt.WA_ShowWithoutActivating)
+        self.setAttribute(Qt.WA_DeleteOnClose)
+        body = label(words, "lead", True)
+        if pic:
+            row = QHBoxLayout()
+            row.setSpacing(20)
+            q = QLabel()
+            q.setPixmap(pic)
+            row.addWidget(q, 0, Qt.AlignTop)
+            row.addWidget(body, 1)
+            self.v.addLayout(row)
+        else:
+            self.v.addWidget(body)
+        self.accepted.connect(slot)
+        self.buttons(yes or no, self.accept if yes else self.reject)
+        self.no = self.ok.parentWidget().findChildren(QPushButton)[0]
+        self.no.setText(no)
+        self.no.setVisible(bool(yes))
+        dark_title(self)  # cambiare le proprieta' della finestra la ricrea
+
+
 class InstallDialog(Dialog):
     """Compare aprendo il file scaricato: copia il programma al suo posto, lo apre e lo fa partire con Windows."""
     done = Signal(str)
@@ -1732,6 +1760,11 @@ class App:
             self.updater.auto()
             self.store.changed.connect(self.auto_store)
             QTimer.singleShot(20000, self.store.refresh)
+        if cfg.data.get("told") != core.VERSION or not 0 < cfg.data.get("since", 0) <= time.time():
+            cfg.data["since"] = time.time()  # da quando c'e' questa versione
+            cfg.save()
+        self.nudged = False
+        self.updater.changed.connect(self.nudge)
         if cfg.data.get("told") != core.VERSION:
             if cfg.data.get("told") or "--updated" in sys.argv:
                 QTimer.singleShot(4000, lambda: self.notify(f"{T('Window Widget aggiornato alla versione')} {core.VERSION}"))
@@ -1901,6 +1934,51 @@ class App:
 
     @staticmethod
     def energy_page(): QDesktopServices.openUrl(QUrl("ms-settings:batterysaver"))
+
+    def popup(self, *a, **k):
+        d = self.pop = Popup(*a, **k)
+        d.show()
+        d.raise_()
+        return d
+
+    def battery_popup(self, done=lambda: None):
+        pm = QPixmap(144, 144)
+        pm.fill(Qt.transparent)
+        p = QPainter(pm)
+        p.setRenderHint(QPainter.Antialiasing)
+        KINDS["batteria"].face(p, 2, 2, 140, .1, QColor("#F5C542"), False, False)
+        p.end()
+        pm.setDevicePixelRatio(2)
+
+        def go():
+            self.save_energy()
+            done()
+        return self.popup(T("Ciao, sono la tua batteria"), T("Non farmi spegnere, per favore: non voglio andare allo 0%!"),
+                          "" if core.saver_on() else T("Attiva risparmio energetico"), T("Ignora"), go, pm)
+
+    def nudge(self):
+        """Una volta per accensione, appena si sa se c'e' una versione nuova: chi non aggiorna da tanto riceve un avviso."""
+        d, state = self.cfg.data, self.updater.state
+        if self.nudged or state not in ("new", "latest", "error"):
+            return
+        self.nudged = True
+        now = time.time()
+        days = int((now - d["since"]) // 86400)
+        if d["auto_update"]:
+            return
+        if days >= 90 and state == "new" and now - d.get("nagged", 0) >= 90 * 86400:
+            d["nagged"] = now
+            self.cfg.save()
+
+            def go():
+                self.updater.install()
+                self.check_updates()
+            self.popup(T("Non aggiorni Window Widget da {} giorni").format(days),
+                       T("Ti consiglio di aggiornare, per avere i nuovi widget e correggere errori di sicurezza o di funzionamento."), T("Aggiorna"), T("Ignora"), go)
+        elif days >= 7 and not d.get("asked_auto"):
+            d["asked_auto"] = True
+            self.cfg.save()
+            self.popup(T("Aggiornamenti automatici"), T("Vuoi attivare gli aggiornamenti automatici di Window Widget?"), T("Sì"), T("No"), lambda: self.set_auto_update(True))
 
     def calm_energy(self):
         b, old = self.system.battery, self.cfg.data.get("saver")
@@ -2327,6 +2405,11 @@ def selftest(qt, out):
             log.append(f"risparmio energetico: soglia={old} a cento={core.saver_level(100)} rimessa={old is not None and core.saver_level(old) == old} acceso={core.saver_on()}")
         except Exception as e:
             log.append(f"risparmio energetico: ERRORE {e!r}")
+        d = app.battery_popup()
+        qt.processEvents()
+        d.grab().save(f"{out}/avviso-batteria.png")
+        log.append(f"avviso della batteria: visibile={d.isVisible()} sopra tutto={bool(d.windowFlags() & Qt.WindowStaysOnTopHint)}")
+        d.reject()
         log.append(f"fermo da={core.idle_seconds():.1f} s")
         for l in ("it", "en"):
             i18n.set_lang(l)

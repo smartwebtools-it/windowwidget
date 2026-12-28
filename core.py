@@ -8,7 +8,7 @@ import i18n
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
 
 APP = "Window Widget"
-VERSION = "2.1.0"
+VERSION = "2.2.0"
 WIN = sys.platform == "win32"
 
 

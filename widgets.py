@@ -443,7 +443,8 @@ class Batteria(Kind):
     words = "carica percentuale portatile alimentazione corrente faccina"
     accent = "#5BD66F"
     options = [Opt('face', 'Mostra la faccina', 'bool', True),
-               Opt('left', 'Mostra il tempo rimasto', 'bool', True)]
+               Opt('left', 'Mostra il tempo rimasto', 'bool', True),
+               Opt('alert', 'Avviso sotto il 20%', 'bool', False)]
 
     def size(self, o): return (270, 116) if o["face"] else (190, 116)
 
@@ -451,6 +452,20 @@ class Batteria(Kind):
         app.save_energy()
         st["asked"] = time.time()
         return True
+
+    def tick(self, o, st, app):
+        """L'avviso sopra tutte le finestre compare una volta sola per ogni scarica."""
+        b, told = app.system.battery, app.cfg.data.get("battery_told")
+        if not b:
+            return False
+        if told and (b.power_plugged or b.percent > 25):
+            app.cfg.data["battery_told"] = False
+            return True
+        if o["alert"] and not told and not b.power_plugged and round(b.percent) <= 20:
+            app.cfg.data["battery_told"] = True
+            app.battery_popup(lambda: st.update(asked=time.time()))
+            return True
+        return False
 
     def paint(self, p, o, ctx):
         w, h = self.size(o)
