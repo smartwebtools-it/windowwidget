@@ -20,7 +20,7 @@ jobs:
       - run: pip install -r requirements.txt
       - run: python make_icon.py
       - name: Crea il programma
-        run: pyinstaller --noconfirm --onefile --windowed --name WindowWidget --icon icon.ico --version-file version.txt --hidden-import imaplib --hidden-import email.header --hidden-import email.utils --hidden-import email.parser --hidden-import stat --hidden-import html --hidden-import html.entities --hidden-import xml.etree.ElementTree --hidden-import unicodedata --collect-data tzdata main.py
+        run: pyinstaller --noconfirm --onefile --windowed --name WindowWidget --icon icon.ico --version-file version.txt --hidden-import imaplib --hidden-import email.header --hidden-import email.utils --hidden-import email.parser --hidden-import stat --hidden-import html --hidden-import html.entities --hidden-import xml.etree.ElementTree --hidden-import unicodedata --hidden-import winrt.windows.globalization --hidden-import winrt.windows.data.xml.dom --collect-data tzdata main.py
       - uses: actions/upload-artifact@v4
         with:
           name: programma
@@ -53,6 +53,7 @@ jobs:
         shell: pwsh
         run: |
           $m = Start-Process python -ArgumentList 'test/player.py','copertina.png' -PassThru -RedirectStandardOutput player.txt -RedirectStandardError player-errori.txt -WindowStyle Hidden
+          $k = Start-Process python -ArgumentList 'test/clicca.py' -PassThru -RedirectStandardOutput clicca.txt -RedirectStandardError clicca-errori.txt -WindowStyle Hidden
           Start-Sleep 8
           git clone -q https://github.com/smartwebtools-it/windowwidget-store negozio
           git -C negozio log -1 --format=%h
@@ -60,6 +61,9 @@ jobs:
           if (-not $p.WaitForExit(420000)) { $p.Kill(); Write-Host 'Troppo lento o bloccato'; exit 1 }
           Get-Content prova\esito.txt
           Write-Host '--- lettore'; Get-Content player.txt -TotalCount 5; Get-Content player-errori.txt
+          Write-Host '--- clic sulla notifica'; Get-Content clicca.txt; Get-Content clicca-errori.txt
+          Copy-Item clicca.txt prova\clicca.txt
+          if (-not $k.HasExited) { $k.Kill() }
           if (-not (Select-String -Path prova\esito.txt -Pattern '^FINITO' -Quiet)) { exit 1 }
           if (Select-String -Path prova\esito.txt -Pattern 'visibile=False' -Quiet) { exit 1 }
           if (-not $m.HasExited) { $m.Kill() }
