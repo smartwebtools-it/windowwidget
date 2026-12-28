@@ -1891,11 +1891,12 @@ class App:
         except RuntimeError:  # programma in chiusura
             pass
 
-    def remind(self, key, words, button, later):
+    def remind(self, key, words, button, later, done):
         """La notifica con il pulsante; se Windows non la mostra, quella semplice vicino all'orologio."""
         if WIN and not os.path.isfile(self.toasts.icon):
             logo(96).save(self.toasts.icon)
-        self.toasts.show(key, words, button, lambda: self.post(lambda _: later(), None), lambda: self.post(lambda _: self.notify(words, 15000), None))
+        self.toasts.show(key, words, button, lambda: self.post(lambda _: later(), None), lambda: self.post(lambda _: self.notify(words, 15000), None),
+                         lambda: self.post(lambda _: done(), None))
 
     def ask_priority(self, o, yes):
         """Dopo il clic in corso, l'avviso che spiega la priorita'; yes() quando si preme Attiva."""
@@ -2345,7 +2346,7 @@ def selftest(qt, out):
                 o.update({"meteo": {"city": CITY, "uv": True, "feels": True}, "foto": {"folder": photos}, "dischi": {"used": True},
                           "note": {"notes": ["Comprare il latte"]}, "cartella": {"dir": photos}, "sole": {"city": CITY},
                           "fusi": {"zones": [{"name": "New York", "tz": "America/New_York"}, {"name": "Tokyo", "tz": "Asia/Tokyo"}]},
-                          "promemoria": {"listen": True, "todo": [{"text": f"Prova alle 18 {z}", "at": time.time() + 3, "rung": False, "top": True}]},
+                          "promemoria": {"listen": True, "todo": [{"text": f"Prova alle 18 {z}", "at": time.time() + 3, "rung": False, "top": True}] + [{"text": "Da ignorare", "at": time.time() + 17, "rung": False}] * (z == "l")},
                           "squadra": {"team": {"id": "3263", "name": "Genoa", "league": "ita.1"}}, "agenda": {"secret": store.seal(HOLIDAYS) if WIN else "x"},
                           "app": {"apps": [{"id": a["id"], "name": a["name"]} for a in app.all_apps()[:{"s": 6, "m": 14, "l": 30}.get(z, 0)]]}}.get(k.id, {}))
                 x, y = app.free_spot(*k.size(o))
@@ -2474,6 +2475,7 @@ def selftest(qt, out):
         log.append(f"errori dei widget={getattr(app, 'store_error', '')!r}")
         log.append(f"voce: usata={app.voice.used!r} errore={app.voice.error!r}")
         log.append(f"dopo il clic sulla notifica: rimandati={[a['at'] > time.time() + 300 for c in cfg.data['widgets'] if c['kind'] == 'promemoria' for a in c['opts']['todo']]} errore={app.toasts.error!r}")
+        log.append(f"ignorato dalla notifica: sparito={not any(a['text'] == 'Da ignorare' for c in cfg.data['widgets'] if c['kind'] == 'promemoria' for a in c['opts']['todo'])}")
         log.append(f"microfono: pronto={app.ear.ready!r} sentito={app.ear.heard!r} minuti={spoken} errore={app.ear.error!r}")
         if WIN:  # si fanno sparire i widget in tre modi, come quando si stacca il monitor
             import ctypes

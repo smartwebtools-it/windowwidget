@@ -523,13 +523,13 @@ class Toasts:
     def __init__(self, icon):
         self.icon, self.todo, self.live, self.thread, self.error, self.shown = icon, queue.Queue(), {}, None, "", 0
 
-    def show(self, key, words, button, act, fail):
+    def show(self, key, words, button, act, fail, gone):
         if not WIN:
             return fail()
         if not self.thread:
             self.thread = threading.Thread(target=self.run, daemon=True)
             self.thread.start()
-        self.todo.put((key, words, button, act, fail))
+        self.todo.put((key, words, button, act, fail, gone))
 
     def hide(self, key):
         if self.thread:
@@ -557,7 +557,7 @@ class Toasts:
                     if t:
                         sender.hide(t)
                     continue
-                words, button, act, fail = rest
+                words, button, act, fail, gone = rest
                 if not sender:
                     raise RuntimeError(self.error)
                 try:
@@ -566,7 +566,7 @@ class Toasts:
                     off = 0
                 if off:
                     raise RuntimeError(f"notifiche spente: {off}")
-                t = self.make(words, button, act, fail)
+                t = self.make(words, button, act, fail, gone)
                 sender.show(t)
                 self.live[key] = t
                 self.shown += 1
@@ -575,7 +575,7 @@ class Toasts:
                 if rest:
                     fail()
 
-    def make(self, words, button, act, fail):
+    def make(self, words, button, act, fail, gone):
         from xml.sax.saxutils import escape, quoteattr
         from winrt.windows.data.xml.dom import XmlDocument
         from winrt.windows.ui.notifications import ToastActivatedEventArgs, ToastNotification
@@ -597,7 +597,11 @@ class Toasts:
         def refused(_, e):
             self.error = f"notifica rifiutata: {e.error_code}"
             fail()
+        def closed(_, e):
+            if int(e.reason) == 0:  # chiusa da chi la guarda, non scaduta ne' tolta da noi
+                gone()
         t.add_activated(pressed)
+        t.add_dismissed(closed)
         t.add_failed(refused)
         return t
 

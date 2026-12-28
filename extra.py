@@ -873,8 +873,7 @@ class Promemoria(Kind):
         if not a:
             return False
         if act[0] == "del":
-            self.quiet(a, st, app)
-            o["todo"] = [b for b in o["todo"] if b is not a]
+            self.drop(a, o, st, app)
         elif act[0] == "later":
             self.quiet(a, st, app)
             self.later([a], SNOOZE, o, st, app)
@@ -885,6 +884,17 @@ class Promemoria(Kind):
             app.ask_priority(o, lambda: self.first(a, o, app))
         app.cfg.save()
         return True
+
+    def drop(self, a, o, st, app):
+        self.quiet(a, st, app)
+        o["todo"] = [b for b in o["todo"] if b is not a]
+
+    def done(self, a, o, st, app):
+        """Chiusa la notifica, il promemoria suonato sparisce anche dall'elenco."""
+        if a["rung"]:
+            self.drop(a, o, st, app)
+            app.cfg.save()
+            app.refresh()
 
     def first(self, a, o, app):
         if any(b is a for b in o["todo"]):
@@ -921,7 +931,8 @@ class Promemoria(Kind):
         due = [a for a in o["todo"] if not a["rung"] and now >= a["at"]]
         for a in due:
             a["rung"] = True
-            app.remind(self.key(a), a["text"], T("Rimanda di 10 minuti"), lambda a=a: (self.quiet(a, st, app), self.later([a], SNOOZE, o, st, app)))
+            app.remind(self.key(a), a["text"], T("Rimanda di 10 minuti"), lambda a=a: (self.quiet(a, st, app), self.later([a], SNOOZE, o, st, app)),
+                       lambda a=a: self.done(a, o, st, app))
         if due:
             st["show"] = True
             if o["sound"]:
