@@ -19,7 +19,7 @@ while pressed < 2 and time.monotonic() < end:
     except Exception as e:
         print(repr(e), flush=True)
     time.sleep(1)
-close = ui.CreateAndCondition(ui.CreatePropertyCondition(U.UIA_NamePropertyId, "Dismiss"), ui.CreatePropertyCondition(U.UIA_ControlTypePropertyId, U.UIA_ButtonControlTypeId))
+close = ui.CreateAndCondition(ui.CreatePropertyCondition(U.UIA_NamePropertyId, "Ignora"), ui.CreatePropertyCondition(U.UIA_ControlTypePropertyId, U.UIA_ButtonControlTypeId))
 end = time.monotonic() + 40
 while time.monotonic() < end:  # l'ultima notifica invece si ignora
     try:
