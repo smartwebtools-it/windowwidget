@@ -504,8 +504,8 @@ class Ear:
                 if not task.done() or task.cancelled():
                     return None
                 x = task.result()
+                self.heard += f"[{int(x.status)} {x.text} {int(x.confidence)}]"
                 if int(x.status) == 0 and x.text:
-                    self.heard = f"{x.text} ({int(x.confidence)})"
                     value = next((v for k, v in phrases.items() if k.lower() == x.text.lower().strip(" .")), None)
                     if value and int(x.confidence) <= 1:  # sicuro o quasi
                         return value

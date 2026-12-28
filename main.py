@@ -2331,8 +2331,13 @@ def selftest(qt, out):
         for l in ("it", "en"):
             i18n.set_lang(l)
             app.voice.say(T("Inspira"))
-        app.ear.listen(extra_later("en"), lambda v: spoken.append(v), 12)  # la voce finta esce dalle casse finte: il microfono finto la puo' sentire
-        QTimer.singleShot(2500, lambda: (i18n.set_lang("en"), app.voice.say("snooze for fifteen minutes"), i18n.set_lang(cfg.data["lang"])))
+        def english(f):
+            i18n.set_lang("en")
+            f()
+            i18n.set_lang(cfg.data["lang"])
+        # finita la musichetta: la voce finta esce dalle casse finte, e il microfono finto la puo' sentire
+        QTimer.singleShot(6000, lambda: english(lambda: app.ear.listen(extra_later("en"), lambda v: spoken.append(v), 14)))
+        QTimer.singleShot(9500, lambda: english(lambda: app.voice.say("snooze for fifteen minutes")))
         i18n.set_lang(cfg.data["lang"])
         todo = [a for c in cfg.data["widgets"] if c["kind"] == "promemoria" for a in c["opts"]["todo"]]
         log.append(f"promemoria: notifiche mostrate={app.toasts.shown} errore={app.toasts.error!r} suonati={[a['rung'] for a in todo]} rimandati dal pulsante={[a['at'] > time.time() + 400 for a in todo]}")
@@ -2350,7 +2355,7 @@ def selftest(qt, out):
             u = ctypes.windll.user32
             for key, up in ((0x5B, 0), (0x44, 0), (0x44, 2), (0x5B, 2)):
                 u.keybd_event(key, 0, up, 0)
-        QTimer.singleShot(12000, step3)
+        QTimer.singleShot(22000, step3)
 
     def resize_all():
         wrong = []
@@ -2385,6 +2390,7 @@ def selftest(qt, out):
         log.append(f"cambio dimensione: errori={wrong}")
         log.append(f"errori dei widget={getattr(app, 'store_error', '')!r}")
         log.append(f"voce: usata={app.voice.used!r} errore={app.voice.error!r}")
+        log.append(f"dopo il clic sulla notifica: rimandati={[a['at'] > time.time() + 300 for c in cfg.data['widgets'] if c['kind'] == 'promemoria' for a in c['opts']['todo']]} errore={app.toasts.error!r}")
         log.append(f"microfono: pronto={app.ear.ready!r} sentito={app.ear.heard!r} minuti={spoken} errore={app.ear.error!r}")
         if WIN:  # si fanno sparire i widget in tre modi, come quando si stacca il monitor
             import ctypes
