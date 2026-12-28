@@ -53,6 +53,9 @@ jobs:
         shell: pwsh
         run: |
           $m = Start-Process python -ArgumentList 'test/player.py','copertina.png' -PassThru -RedirectStandardOutput player.txt -RedirectStandardError player-errori.txt -WindowStyle Hidden
+          foreach ($r in 'HKLM','HKCU') { foreach ($s in '','\NonPackaged') {  # il microfono finto si puo' usare
+            $c = "${r}:\Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone$s"
+            New-Item $c -Force -ErrorAction SilentlyContinue | Out-Null; Set-ItemProperty $c Value Allow -ErrorAction SilentlyContinue } }
           $k = Start-Process python -ArgumentList 'test/clicca.py' -PassThru -RedirectStandardOutput clicca.txt -RedirectStandardError clicca-errori.txt -WindowStyle Hidden
           Start-Sleep 8
           git clone -q https://github.com/smartwebtools-it/windowwidget-store negozio
