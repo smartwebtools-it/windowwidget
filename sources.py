@@ -1,11 +1,13 @@
 """Window Widget - musica in ascolto, volume delle app e dischi. Ognuno lavora in un suo filo, solo se serve."""
-import os, queue, threading, time
+import os, queue, random, threading, time
+from datetime import date
 
 import psutil
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QGuiApplication
 
-from core import WIN
+import i18n
+from core import WIN, get_json
 
 
 class Source(QObject):
@@ -310,3 +312,34 @@ class Mixer(Source):
                                 v.SetMute(int(x), None)
                         except Exception:
                             pass
+
+
+# ---------- accadde oggi ----------
+class Today(Source):
+    """I fatti storici del giorno da Wikipedia, nella lingua scelta. data: {giorno, lingua, facts: [{year, text, url}]}."""
+
+    @staticmethod
+    def pick(rows):
+        """Prima i fatti raccontati in poche parole, sparsi nel tempo; l'ordine e' lo stesso per tutto il giorno."""
+        out = []
+        for a in rows:
+            s = " ".join(str(a.get("text") or "").split())
+            if s and isinstance(a.get("year"), int):
+                urls = [p.get("content_urls", {}).get("desktop", {}).get("page", "") for p in a.get("pages") or []]
+                out.append({"year": a["year"], "text": s[:1].upper() + s[1:], "url": next((u for u in urls if u.startswith("https://")), "")})
+        random.Random(len(out)).shuffle(out)
+        return sorted(out, key=lambda a: (len(a["text"]) > 150, not a["url"]))[:30]
+
+    def run(self):
+        while self.alive():
+            d, l = date.today(), i18n.lang()
+            old = self.data or {}
+            if (old.get("day"), old.get("lang")) != (d.isoformat(), l):
+                try:
+                    rows = get_json(f"https://{l}.wikipedia.org/api/rest_v1/feed/onthisday/events/{d.month:02d}/{d.day:02d}")["events"]
+                    self.push({"day": d.isoformat(), "lang": l, "facts": self.pick(rows)})
+                except (OSError, ValueError, KeyError) as e:
+                    self.push(self.data, repr(e))
+                    self.wait(60)
+                    continue
+            self.wait(20)

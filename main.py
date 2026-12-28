@@ -1,8 +1,8 @@
 """Window Widget - finestra, widget sul desktop, icona vicino all'orologio."""
 import os, sys, tempfile, threading, time
 
-from PySide6.QtCore import QEvent, QFileInfo, QMimeData, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QAction, QActionGroup, QColor, QDesktopServices, QIcon, QImage, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtCore import QEvent, QFileInfo, QMimeData, QObject, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QAction, QActionGroup, QColor, QDesktopServices, QIcon, QImage, QLinearGradient, QPainter, QPen, QPixmap
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import (QAbstractButton, QApplication, QButtonGroup, QColorDialog, QDialog, QFileDialog, QFileIconProvider, QFrame, QGridLayout,
                                QHBoxLayout, QLabel, QLayout, QLineEdit, QListWidget, QListWidgetItem, QMenu, QProgressBar, QPushButton, QScrollArea, QSlider,
@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (QAbstractButton, QApplication, QButtonGroup, QCol
 import core, i18n, shell, store
 from core import APP, WIN, Config, System, Updater, Weather
 from i18n import T
-from sources import Clips, Devices, Disks, Media, Mixer
+from sources import Clips, Devices, Disks, Media, Mixer, Today
 from widgets import ACCENTS, KINDS, PALETTE, Ctx, font
 
 sys.modules.setdefault("main", sys.modules[__name__])  # i widget dello store usano i riquadri di questo file, anche dentro l'exe
@@ -262,21 +262,40 @@ class DesktopWidget(QWidget):
                             'padding: 0 10px; color: white; font-family: "Segoe UI","Inter"; font-size: 14px; } '
                             'QLineEdit:focus { border: 1px solid #4A8FF8; }')
             e.returnPressed.connect(self.write)
+            e.textEdited.connect(self.typing)
             self.words()
+        self.setMouseTracking(kind.hovers)
         self.refit()
 
     def words(self):
         if self.edit:
-            self.edit.setPlaceholderText(T("Scrivi una nota e premi Invio"))
+            self.edit.setPlaceholderText(T(self.kind.hint))
 
     def write(self):
         s = " ".join(self.edit.text().split())
-        if s:
-            self.o["notes"] = [s] + self.o["notes"]
-            self.state["top"] = 0
+        if s and self.kind.typed(s, self.o, self.state, self.app):
             self.edit.clear()
-            self.app.cfg.save()
-            self.update()
+        self.app.cfg.save()
+        self.update()
+
+    def typing(self, s):
+        self.kind.typing(s, self.o, self.state, self.app)
+        self.update()
+
+    def field(self):
+        """La casella segue il widget: qualcuno la mostra solo quando serve."""
+        box = self.kind.field(self.o, self.state)
+        if box:
+            k = self.o["scale"] / 100
+            box = QRect(*(round(v * k) for v in box))
+            if box != self.edit.geometry():
+                self.edit.setGeometry(box)
+        if bool(box) == self.edit.isHidden():
+            self.edit.setVisible(bool(box))
+            if box:
+                self.edit.clear()
+                self.activateWindow()
+                self.edit.setFocus()
 
     @property
     def o(self): return self.conf["opts"]
@@ -289,8 +308,8 @@ class DesktopWidget(QWidget):
         self.setMaximumSize(16777215, 16777215)
         self.resize(w, h)
         self.setFixedSize(w, h)
-        if self.edit:
-            self.edit.setGeometry(*(round(v * k) for v in self.kind.field(self.o)))
+        if self.edit and self.kind.field(self.o, self.state):
+            self.edit.setGeometry(*(round(v * k) for v in self.kind.field(self.o, self.state)))
         self.update()
 
     def event(self, e):
@@ -338,6 +357,9 @@ class DesktopWidget(QWidget):
         p.scale(k, k)
         self.ctx.hits.clear()
         self.kind.paint(p, self.o, self.ctx)
+        p.end()
+        if self.edit and bool(self.kind.field(self.o, self.state)) == self.edit.isHidden():
+            QTimer.singleShot(0, self, self.field)
 
     def target(self, pos):
         q = pos / (self.o["scale"] / 100)
@@ -368,6 +390,10 @@ class DesktopWidget(QWidget):
         if self.sliding:
             self.slide(e.position())
             return
+        if not self.drag and self.kind.hovers:
+            q = e.position() / (self.o["scale"] / 100)
+            if self.kind.hover(q.x(), q.y(), self.o, self.state, self.app):
+                self.update()
         if not self.drag or self.app.cfg.data["locked"]:
             return
         d = e.globalPosition().toPoint() - self.drag[0]
@@ -738,7 +764,7 @@ class AddDialog(Dialog):
     """Quello che un widget chiede prima di andare sul desktop: citta', cartella, dimensione."""
 
     def __init__(self, app, kind):
-        super().__init__({"meteo": T("In quale città sei?"), "foto": T("Quali foto vuoi vedere?"), "app": T("Quali app vuoi a portata di mano?")}.get(kind.id, T(kind.name)), 480)
+        super().__init__({"meteo": T("In quale città sei?"), "foto": T("Quali foto vuoi vedere?"), "app": T("Quali app vuoi a portata di mano?")}.get(kind.id, T("Di quale città?" if kind.city else kind.name)), 480)
         self.kind, self.o = kind, kind.defaults()
         self.steps, self.asks = QStackedWidget(), []
         self.v.addWidget(self.steps)
@@ -747,7 +773,7 @@ class AddDialog(Dialog):
             self.steps.addWidget(w)
         if self.asks:
             self.head.setText(self.asks[0][0])
-        if kind.id == "meteo":
+        if kind.city:
             w = QWidget()
             v = QVBoxLayout(w)
             v.setContentsMargins(0, 0, 0, 0)
@@ -812,7 +838,7 @@ class AddDialog(Dialog):
     def check(self):
         self.ok.setText(T("Aggiungi" if self.last() else "Continua"))
         self.ok.setEnabled(self.last() or bool(self.asks[self.steps.currentIndex()][1]() if self.asks else
-                                               self.o.get({"meteo": "city", "foto": "photo", "app": "apps"}[self.kind.id])))
+                                               self.o.get("city" if self.kind.city else {"foto": "photo", "app": "apps"}[self.kind.id])))
 
     def go(self):
         if self.last():
@@ -879,8 +905,6 @@ class TimerDialog(Dialog):
 
 class EditDialog(Dialog):
     """Le modifiche si vedono subito nell'anteprima; sul desktop arrivano con Salva."""
-    LIVE = ("notes", "run", "photo", "since", "apps")  # contenuti, non impostazioni
-
     def __init__(self, app, conf):
         kind = KINDS[conf["kind"]]
         super().__init__(kind.title(conf["opts"]), 900)
@@ -897,7 +921,7 @@ class EditDialog(Dialog):
         self.rows.setContentsMargins(0, 0, 14, 0)
         self.rows.setSpacing(16)
         self.whens = []
-        if kind.id == "meteo":
+        if kind.city:
             self.rows.addWidget(label(T("Città"), "h3"))
             s = CitySearch(self.o.get("city"))
             s.chosen.connect(lambda c: c and self.put("city", c))
@@ -910,13 +934,22 @@ class EditDialog(Dialog):
             self.row("Dimensione", Segments([(80, "Piccolo"), (100, "Medio"), (135, "Grande")], self.o["scale"], lambda v: self.put("scale", v)))
         if kind.accent_name:
             self.row(kind.accent_name, self.colors("accent", ACCENTS))
-        if kind.id != "foto":
-            self.row("Opacità dello sfondo", self.slider("opacity", 35, 100, "Opacità dello sfondo"))
+        self.solid = None
+        if kind.id != "foto" and kind.back:
+            self.solid = self.slider("opacity", 35, 100, "Opacità dello sfondo")
+            self.row("Opacità dello sfondo", self.solid)
         self.note = label("", "dim", True)
         if kind.id == "app":
             self.note.setMinimumHeight(38)
             self.rows.addWidget(self.note)
+        self.every = QSlider(Qt.Horizontal, minimum=0, maximum=65, value=100 - max(35, min(100, self.o["opacity"])))
+        self.every.setFixedSize(200, 26)
+        self.every.setAccessibleName(T("Trasparenza di tutti i widget"))
+        self.every.valueChanged.connect(self.all_clear)
+        self.rows.addSpacing(6)
+        self.row("Trasparenza di tutti i widget", self.every)
         self.rows.addStretch()
+        self.all = None
         sc = scroll(inner)
         screen = QApplication.primaryScreen().availableGeometry().height()
         sc.setFixedHeight(max(300, min(inner.sizeHint().height() + 8, 560, screen - 230)))
@@ -1002,6 +1035,13 @@ class EditDialog(Dialog):
         h.addWidget(more)
         return w
 
+    def all_clear(self, v):
+        """La barra che vale per tutti: qui si vede sull'anteprima, sugli altri widget arriva con Salva."""
+        self.all = 100 - v
+        if self.solid:
+            self.solid.setValue(self.all)
+        self.put("opacity", self.all)
+
     def put(self, key, v):
         self.o[key] = v
         self.touched.add(key)
@@ -1017,9 +1057,11 @@ class EditDialog(Dialog):
 
     def save(self):
         old, new = self.conf["opts"], dict(self.o)
-        new.update({k: old[k] for k in self.LIVE if k in old and k not in self.touched})
+        new.update({k: v for k, v in old.items() if k not in self.touched})  # quello che e' cambiato nel frattempo resta
         old.clear()
         old.update(new)
+        if self.all is not None:
+            self.app.all_opacity(self.all)
         self.app.changed(self.conf["id"])
         self.accept()
 
@@ -1039,6 +1081,10 @@ class UpdateDialog(Dialog):
         self.msg.setAlignment(Qt.AlignLeft | Qt.AlignTop)
         self.v.addWidget(self.msg)
         self.v.addWidget(label(f"{T('Versione installata')}: {core.VERSION}", "dim"))
+        h = QHBoxLayout()
+        h.addWidget(label(T("Aggiornamenti automatici a ogni accensione del PC"), "", True), 1)
+        h.addWidget(Switch(app.cfg.data["auto_update"], app.set_auto_update, T("Aggiornamenti automatici")))
+        self.v.addLayout(h)
         self.buttons(T("Installa"), self.go)
         self.no = self.ok.parentWidget().findChildren(QPushButton)[0]
         self.u.changed.connect(self.show_state)
@@ -1063,6 +1109,15 @@ class UpdateDialog(Dialog):
             QDesktopServices.openUrl(QUrl("https://smartwebtools.dev/software/"))
         else:
             self.u.check()
+
+
+class NoticeDialog(Dialog):
+    """Un avviso da leggere prima di aggiungere un widget, la prima volta."""
+
+    def __init__(self, title, words):
+        super().__init__(title, 460)
+        self.v.addWidget(label(words, "lead", True))
+        self.buttons(T("Ho capito"), self.accept)
 
 
 class UninstallDialog(Dialog):
@@ -1180,7 +1235,7 @@ class Main(QWidget):
         self.setWindowTitle(APP)
         self.setWindowIcon(app_icon())
         self.setStyleSheet(CSS)
-        self.setMinimumSize(760, 560)
+        self.setMinimumSize(840, 560)
         a = QApplication.primaryScreen().availableGeometry()
         self.resize(min(1040, a.width() - 40), min(780, a.height() - 60))
         self.lay = QVBoxLayout(self)
@@ -1507,6 +1562,8 @@ class Main(QWidget):
                  Switch(d["locked"], self.app.set_locked, T("Blocca le posizioni"))),
                 ("Aggiornamenti", {"latest": "Hai già l'ultima versione.", "checking": "Controllo…", "error": "Connessione assente. Controlla internet e riprova."}.get(
                     self.app.updater.state, "Controlla se c'è una versione nuova."), button(T("Controlla"), "", self.app.updater.check)),
+                ("Aggiornamenti automatici", "A ogni accensione del PC Window Widget e i widget dello Store si aggiornano da soli.",
+                 Switch(d["auto_update"], self.app.set_auto_update, T("Aggiornamenti automatici"))),
                 ("Schermata di benvenuto", "Rivedi la spiegazione iniziale.", button(T("Apri"), "", self.app.show_welcome)),
                 ("Disinstalla Window Widget", "Toglie il programma e tutto quello che ha salvato.", button(T("Disinstalla"), "", self.app.uninstall))):
             f = QFrame(objectName="card")
@@ -1521,7 +1578,7 @@ class Main(QWidget):
             v.addWidget(f)
         v.addSpacing(8)
         v.addWidget(label(f"{APP} {core.VERSION} · Smart Web Tools", "dim"))
-        v.addWidget(label(T("Dati meteo di Open-Meteo.com"), "dim"))
+        v.addWidget(label(T("Dati meteo di Open-Meteo.com") + " · Wikipedia (CC BY-SA 4.0)", "dim"))
         return scroll(inner)
 
     def closeEvent(self, e):
@@ -1531,14 +1588,38 @@ class Main(QWidget):
 
 
 # ---------- programma ----------
+class Later(QObject):
+    """Un lavoro lento in un altro filo; la risposta torna nel filo della finestra."""
+    done = Signal(object, object)
+
+    def __init__(self):
+        super().__init__()
+        self.done.connect(lambda back, res: back(res), Qt.QueuedConnection)
+
+    def go(self, work, back):
+        def run():
+            try:
+                res = work()
+            except Exception:
+                res = None
+            try:
+                self.done.emit(back, res)
+            except RuntimeError:  # programma in chiusura
+                pass
+        threading.Thread(target=run, daemon=True).start()
+
+
 class App:
     def __init__(self, qt, cfg, show=True):
         self.qt, self.cfg = qt, cfg
         i18n.set_lang(cfg.data.get("lang"))
         self.system, self.weather, self.live, self.dialog = System(), Weather(), {}, None
         self.updater, self.icons = Updater(), {}
-        self.sources = {"media": Media(), "mixer": Mixer(), "disks": Disks(), "devices": Devices(), "clips": Clips()}
+        self.sources = {"media": Media(), "mixer": Mixer(), "disks": Disks(), "devices": Devices(), "clips": Clips(), "today": Today()}
         self.apps, self.app_icons = None, {}
+        self.later, self.voice = Later(), core.Voice()
+        self.anim = QTimer(interval=33)  # solo per i widget che si muovono, e solo finche' ce n'e' uno
+        self.anim.timeout.connect(self.frame)
         self.store = store.Store(os.path.join(os.path.dirname(cfg.path), "store"))
         for i in self.store.downloaded():
             self.load_kind(i)
@@ -1588,6 +1669,15 @@ class App:
             core.register_app()
         self.main = Main(self)
         self.updater.begin()
+        if "--background" in sys.argv and cfg.data["auto_update"] and "--updated" not in sys.argv:
+            self.updater.auto()
+            self.store.changed.connect(self.auto_store)
+            QTimer.singleShot(20000, self.store.refresh)
+        if cfg.data.get("told") != core.VERSION:
+            if cfg.data.get("told") or "--updated" in sys.argv:
+                QTimer.singleShot(4000, lambda: self.notify(f"{T('Window Widget aggiornato alla versione')} {core.VERSION}"))
+            cfg.data["told"] = core.VERSION
+            cfg.save()
         if show or not cfg.data["welcomed"]:
             self.show_main()
 
@@ -1667,14 +1757,72 @@ class App:
         d.activateWindow()
 
     def restart(self):
-        core.start_exe(sys.executable, "--updated")
+        core.start_exe(sys.executable, "--updated", *([] if self.main.isVisible() else ["--background"]))
         self.quit()
+
+    def set_auto_update(self, on):
+        self.cfg.data["auto_update"] = on
+        self.cfg.save()
+        if self.main.page == "settings":
+            self.rebuild()
+
+    def auto_store(self):
+        """All'accensione, con gli aggiornamenti automatici: anche i widget dello store passano alla versione nuova, una volta sola."""
+        if self.store.state == "ok":
+            self.store.changed.disconnect(self.auto_store)
+            for a in self.store.items:
+                if self.store.newer(a) and not self.store.too_new(a):
+                    self.store.get(a)
+
+    def notify(self, s, ms=8000): self.tray.showMessage(APP, s, app_icon(), ms)
+
+    def all_opacity(self, v):
+        for c in self.cfg.data["widgets"]:
+            c["opts"]["opacity"] = v
+        self.refresh()
+
+    # risparmio energetico
+    def save_energy(self):
+        """Porta al 100% la soglia sotto cui Windows accende il risparmio; tornata la carica si rimette quella di prima."""
+        old = core.saver_level()
+        if old is not None and core.saver_level(100) == 100:
+            if not isinstance(self.cfg.data.get("saver"), int):
+                self.cfg.data["saver"] = old
+                self.cfg.save()
+            QTimer.singleShot(4000, lambda: None if core.saver_on() else self.energy_page())
+        else:
+            self.energy_page()
+
+    @staticmethod
+    def energy_page(): QDesktopServices.openUrl(QUrl("ms-settings:batterysaver"))
+
+    def calm_energy(self):
+        b, old = self.system.battery, self.cfg.data.get("saver")
+        if isinstance(old, int) and (not b or b.power_plugged or b.percent > 25):
+            core.saver_level(old)
+            self.cfg.data["saver"] = None
+            self.cfg.save()
 
     # dati e suoni
     def use_sources(self):
         need = {w.kind.source for w in self.live.values()}
         for name, s in self.sources.items():
             s.want(name in need)
+        if any(w.kind.moves for w in self.live.values()):
+            if not self.anim.isActive():
+                self.anim.start()
+        else:
+            self.anim.stop()
+
+    def frame(self):
+        for w in list(self.live.values()):
+            if w.kind.moves:
+                w.state["at"] = (w.x(), w.y(), w.o["scale"] / 100)
+                try:
+                    if w.kind.frame(w.o, w.state, self):
+                        w.update()
+                except Exception as e:
+                    self.store_error = f"{w.kind.id}: {e!r}"
 
     def icon(self, exe):
         if exe not in self.icons:
@@ -1725,6 +1873,13 @@ class App:
                         self.tray.showMessage(APP, T("Tempo scaduto"), app_icon(), 6000)
             elif w.kind.id == "foto" and w.kind.refresh(o):
                 self.cfg.save()
+            else:
+                try:
+                    if w.kind.tick(o, w.state, self):
+                        self.cfg.save()
+                except Exception as e:  # un widget che sbaglia non deve fermare gli altri
+                    self.store_error = f"{w.kind.id}: {e!r}"
+        self.calm_energy()
         self.refresh()
 
     # finestre
@@ -1758,6 +1913,8 @@ class App:
 
     def quit(self):
         self.stop_sound()
+        self.voice.stop()
+        self.anim.stop()
         for s in self.sources.values():
             s.want(False)
         self.tray.hide()
@@ -1822,6 +1979,13 @@ class App:
             if d.exec() != QDialog.Accepted:
                 return False
             o = d.o
+        words = k.notice()
+        if words and kind not in self.cfg.data["seen"]:
+            d = NoticeDialog(T(k.name), words)
+            d.setWindowModality(Qt.ApplicationModal)
+            if d.exec() != QDialog.Accepted:
+                return False
+            self.cfg.data["seen"] = self.cfg.data["seen"] + [kind]
         x, y = self.free_spot(*k.size(o))
         c = {"id": core.new_id(), "kind": kind, "x": x, "y": y, "opts": o}
         self.cfg.data["widgets"].append(c)
@@ -1881,6 +2045,7 @@ class App:
             self.use_sources()
             if w.kind.id == "timer":
                 self.stop_sound()
+            w.kind.gone(w.state, self)
         if self.dialog and self.dialog.conf["id"] == i:
             self.dialog.close()
         if self.main.page == "mine":
@@ -1942,7 +2107,8 @@ class App:
                 w.sink()
 
 
-CITY = {"name": "Genova", "where": "Liguria, Italia", "lat": 44.405, "lon": 8.944}
+CITY = {"name": "Genova", "where": "Liguria, Italia", "lat": 44.405, "lon": 8.944, "tz": "Europe/Rome"}
+HOLIDAYS = "https://calendar.google.com/calendar/ical/it.italian%23holiday%40group.v.calendar.google.com/public/basic.ics"
 
 
 def test_photos(folder):
@@ -1991,7 +2157,10 @@ def selftest(qt, out):
                 o = k.defaults()
                 o.update({"size": z} if z else {})
                 o.update({"meteo": {"city": CITY, "uv": True, "feels": True}, "foto": {"folder": photos}, "dischi": {"used": True},
-                          "note": {"notes": ["Comprare il latte"]}, "cartella": {"dir": photos},
+                          "note": {"notes": ["Comprare il latte"]}, "cartella": {"dir": photos}, "sole": {"city": CITY},
+                          "fusi": {"zones": [{"name": "New York", "tz": "America/New_York"}, {"name": "Tokyo", "tz": "Asia/Tokyo"}]},
+                          "promemoria": {"todo": [{"text": "Prova alle 18", "at": time.time() + 3, "rung": False}]},
+                          "squadra": {"team": {"id": "3263", "name": "Genoa", "league": "ita.1"}}, "agenda": {"secret": store.seal(HOLIDAYS) if WIN else "x"},
                           "app": {"apps": [{"id": a["id"], "name": a["name"]} for a in app.all_apps()[:{"s": 6, "m": 14, "l": 30}.get(z, 0)]]}}.get(k.id, {}))
                 x, y = app.free_spot(*k.size(o))
                 c = {"id": core.new_id(), "kind": k.id, "x": x, "y": y, "opts": o}
@@ -2044,7 +2213,18 @@ def selftest(qt, out):
                 d = [a.get("text") or f"immagine {a['size']}" for a in d]
             if n == "media" and d:
                 d = {**d, "cover": len(d.get("cover") or b"")}
-            log.append(f"{n}: dati={d} errore={s.error}")
+            log.append(f"{n}: dati={str(d)[:700]} errore={s.error}")
+        try:  # il risparmio energetico: si cambia la soglia e si rimette com'era
+            old = core.saver_level()
+            log.append(f"risparmio energetico: soglia={old} a cento={core.saver_level(100)} rimessa={old is not None and core.saver_level(old) == old} acceso={core.saver_on()}")
+        except Exception as e:
+            log.append(f"risparmio energetico: ERRORE {e!r}")
+        log.append(f"fermo da={core.idle_seconds():.1f} s")
+        for l in ("en", "it"):
+            i18n.set_lang(l)
+            app.voice.say(T("Inspira"))
+        i18n.set_lang(cfg.data["lang"])
+        log.append(f"promemoria suonato={[a['rung'] for c in cfg.data['widgets'] if c['kind'] == 'promemoria' for a in c['opts']['todo']]}")
         apps = app.all_apps()
         log.append(f"app trovate={len(apps)} con icona={sum(bool(app.app_icon(a)) for a in apps[:40])} su {len(apps[:40])}: {[a['name'] for a in apps[:12]]}")
         calc = next((a for a in apps if "calc" in a["id"].lower() or "notepad" in a["id"].lower() or "paint" in a["name"].lower()), None)
@@ -2092,6 +2272,8 @@ def selftest(qt, out):
         nonlocal wrong
         wrong = resize_all()
         log.append(f"cambio dimensione: errori={wrong}")
+        log.append(f"errori dei widget={getattr(app, 'store_error', '')!r}")
+        log.append(f"voce: usata={app.voice.used!r} errore={app.voice.error!r}")
         if WIN:  # si fanno sparire i widget in tre modi, come quando si stacca il monitor
             import ctypes
             from ctypes import wintypes
@@ -2133,6 +2315,8 @@ def selftest(qt, out):
             bad = [n for n, ok in (("app", len(app.all_apps()) > 5), ("icone", sum(v is not None for v in app.app_icons.values()) > 5),
                                    ("appunti", "Primo testo copiato" in clips and "password-segreta" not in clips),
                                    ("dispositivi", not app.sources["devices"].error), ("meteo", app.weather.get(CITY)[0]), ("dimensioni", wrong == []), ("ritorno dei widget", lost == [])) if not ok]
+        if getattr(app, "store_error", ""):
+            bad.append(app.store_error)
         if extra and (not app.store.have or len(app.store.have) != len(app.store.downloaded())):
             bad.append("store")
         for i in app.store.have:  # i widget che hanno una prova loro

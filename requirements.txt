@@ -9,3 +9,4 @@ winrt-Windows.Media==4!10.0.28000.3231
 winrt-Windows.Media.Control==4!10.0.28000.3231
 winrt-Windows.Storage.Streams==4!10.0.28000.3231
 pyinstaller==6.11.1
+tzdata==2026.3

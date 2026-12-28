@@ -1,5 +1,5 @@
 """Window Widget - configurazione, dati di sistema, meteo e funzioni di Windows."""
-import hashlib, json, math, os, shutil, struct, subprocess, sys, tempfile, threading, time, urllib.parse, urllib.request, uuid, wave
+import glob, hashlib, json, math, os, queue, shutil, struct, subprocess, sys, tempfile, threading, time, urllib.parse, urllib.request, uuid, wave
 from collections import deque
 
 import psutil
@@ -7,7 +7,7 @@ import i18n
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
 
 APP = "Window Widget"
-VERSION = "1.4.1"
+VERSION = "2.0.0"
 WIN = sys.platform == "win32"
 
 
@@ -17,7 +17,7 @@ class Config:
         base = folder or os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~/.config"), "WindowWidget")
         os.makedirs(base, exist_ok=True)
         self.path = os.path.join(base, "config.json")
-        self.data = {"welcomed": False, "lang": "it", "locked": False, "autostart": True, "tray_hint": False, "widgets": []}
+        self.data = {"welcomed": False, "lang": "it", "locked": False, "autostart": True, "auto_update": False, "tray_hint": False, "seen": [], "widgets": []}
         try:
             with open(self.path, encoding="utf-8") as f:
                 saved = json.load(f)
@@ -118,7 +118,8 @@ def search_city(name):
     out = []
     for r in get_json("https://geocoding-api.open-meteo.com/v1/search?" + q).get("results") or []:
         where = ", ".join(x for x in (r.get("admin1"), r.get("country")) if x and x != r["name"])
-        out.append({"name": r["name"], "where": where, "lat": round(r["latitude"], 3), "lon": round(r["longitude"], 3)})
+        out.append({"name": r["name"], "where": where, "lat": round(r["latitude"], 3), "lon": round(r["longitude"], 3),
+                    "tz": r.get("timezone") or ""})
     return out
 
 
@@ -271,6 +272,21 @@ class Updater(QObject):
             self.state = "error"
         self._raw.emit('changed')
 
+    def auto(self):
+        """Aggiornamento automatico all'accensione: se manca la rete si riprova per qualche minuto, poi si lascia stare."""
+        self.tries = 6
+
+        def step():
+            if self.state == "new":
+                self.changed.disconnect(step)
+                self.install()
+            elif self.state in ("latest", "failed") or self.tries <= 0:
+                self.changed.disconnect(step)
+            elif self.state == "error":
+                self.tries -= 1
+                QTimer.singleShot(45000, self.check)
+        self.changed.connect(step)
+
     def install(self):
         if self.state == "loading" or not self.url:
             return
@@ -303,31 +319,41 @@ class Updater(QObject):
         self._raw.emit('ready')
 
 
-# ---------- musichetta del timer (composta qui, nessun file esterno) ----------
-def melody():
-    path = os.path.join(tempfile.gettempdir(), "WindowWidget-timer.wav")
-    rate, notes = 22050, [(659, 0), (784, .18), (988, .36), (1319, .54), (988, .90), (1319, 1.08),
-                          (659, 1.8), (784, 1.98), (988, 2.16), (1319, 2.34), (1175, 2.70), (1319, 2.88)]
-    buf = [0.0] * int(rate * 4.4)
-    for f, t in notes:
-        a = int(t * rate)
-        for i in range(min(int(rate * 1.3), len(buf) - a)):
-            x = i / rate
-            buf[a + i] += math.exp(-4.2 * x) * min(1, i / 60) * (
-                math.sin(math.tau * f * x) + .35 * math.sin(math.tau * 2 * f * x) + .12 * math.sin(math.tau * 3 * f * x))
-    top = max(map(abs, buf))
-    with wave.open(path, "wb") as w:
-        w.setnchannels(1)
-        w.setsampwidth(2)
-        w.setframerate(rate)
-        w.writeframes(b"".join(struct.pack("<h", int(v / top * 21000)) for v in buf))
+# ---------- suoni (composti qui, nessun file esterno) ----------
+RATE = 22050
+
+
+def wav(name, make):
+    """Scrive una volta sola un suono tra i file temporanei. make() restituisce i campioni."""
+    path = os.path.join(tempfile.gettempdir(), f"WindowWidget-{name}.wav")
+    if not os.path.isfile(path) or os.path.getsize(path) < 1000:
+        buf = make()
+        top = max(map(abs, buf)) or 1
+        with wave.open(path + ".tmp", "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(RATE)
+            w.writeframes(b"".join(struct.pack("<h", int(v / top * 21000)) for v in buf))
+        os.replace(path + ".tmp", path)
     return path
 
 
-def play_melody():
+def tune(notes, length, fade=4.2):
+    """Note come (frequenza, secondo in cui parte), con il timbro di un piccolo carillon."""
+    buf = [0.0] * int(RATE * length)
+    for f, t in notes:
+        a = int(t * RATE)
+        for i in range(min(int(RATE * 1.3), len(buf) - a)):
+            x = i / RATE
+            buf[a + i] += math.exp(-fade * x) * min(1, i / 60) * (
+                math.sin(math.tau * f * x) + .35 * math.sin(math.tau * 2 * f * x) + .12 * math.sin(math.tau * 3 * f * x))
+    return buf
+
+
+def play(name, make):
     def run():
         try:
-            p = melody()
+            p = wav(name, make)
             if WIN:
                 import winsound
                 winsound.PlaySound(p, winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_NODEFAULT)
@@ -336,10 +362,73 @@ def play_melody():
     threading.Thread(target=run, daemon=True).start()
 
 
+def play_melody():
+    play("timer", lambda: tune([(659, 0), (784, .18), (988, .36), (1319, .54), (988, .90), (1319, 1.08),
+                                (659, 1.8), (784, 1.98), (988, 2.16), (1319, 2.34), (1175, 2.70), (1319, 2.88)], 4.4))
+
+
+def play_chime():
+    play("promemoria", lambda: tune([(784, 0), (988, .16), (1175, .32), (988, .9), (1175, 1.06)], 2.4))
+
+
 def stop_melody():
     if WIN:
         import winsound
         winsound.PlaySound(None, 0)
+
+
+class Voice:
+    """La voce di Windows nella lingua scelta. Se quella lingua non ha una voce installata, resta in silenzio."""
+    LANGS = {"it": ("410",), "en": ("409", "809"), "fr": ("40C",), "es": ("C0A", "40A", "80A"), "de": ("407",)}
+
+    def __init__(self):
+        self.todo, self.thread, self.error, self.used = queue.Queue(), None, "", ""
+
+    def say(self, s):
+        if WIN:
+            if not self.thread:
+                self.thread = threading.Thread(target=self.run, daemon=True)
+                self.thread.start()
+            self.todo.put((i18n.lang(), s))
+
+    def stop(self):
+        if self.thread:
+            self.todo.put(("", ""))
+
+    def find(self, make, lang):
+        """Prima le voci nuove di Windows, poi quelle classiche."""
+        for where in (r"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Speech_OneCore\Voices", r"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Speech\Voices"):
+            for code in self.LANGS.get(lang, ()):
+                try:
+                    c = make("SAPI.SpObjectTokenCategory", dynamic=True)
+                    c.SetId(where, False)
+                    found = c.EnumerateTokens("Language=" + code)
+                    if found.Count:
+                        return found.Item(0)
+                except Exception:
+                    continue
+        return None
+
+    def run(self):
+        try:
+            import comtypes, comtypes.client
+            comtypes.CoInitialize()
+            make = comtypes.client.CreateObject
+            v, known = make("SAPI.SpVoice", dynamic=True), {}
+            while True:
+                lang, s = self.todo.get()
+                if lang and lang not in known:
+                    known[lang] = self.find(make, lang)
+                if lang and not known[lang]:
+                    self.used = ""
+                    continue
+                if lang:
+                    v.Voice = known[lang]
+                    v.Rate = -2
+                    self.used = known[lang].GetDescription()
+                v.Speak(s, 3)  # senza aspettare, e fermando la frase di prima
+        except Exception as e:
+            self.error, self.thread = repr(e), None
 
 
 def weather_kind(code):
@@ -524,10 +613,13 @@ def remove_all(cfg):
     folder = os.path.dirname(cfg.path)
     if os.path.basename(folder) == "WindowWidget":
         shutil.rmtree(folder, ignore_errors=True)
-    try:
-        os.remove(os.path.join(tempfile.gettempdir(), "WindowWidget-timer.wav"))
-    except OSError:
-        pass
+    if isinstance(cfg.data.get("saver"), int):  # si rimette la soglia del risparmio energetico com'era
+        saver_level(cfg.data["saver"])
+    for f in glob.glob(os.path.join(glob.escape(tempfile.gettempdir()), "WindowWidget-*.wav")):
+        try:
+            os.remove(f)
+        except OSError:
+            pass
     if not (WIN and getattr(sys, "frozen", False)):
         return
     import winreg
@@ -575,6 +667,38 @@ if WIN:
         _u.GetClassNameW(h, b, 64)
         return h if b.value in ("WorkerW", "Progman") else None
 
+    class _Idle(ctypes.Structure):
+        _fields_ = [("size", wintypes.UINT), ("time", wintypes.DWORD)]
+
+    def idle_seconds():
+        """Da quanti secondi nessuno tocca mouse e tastiera."""
+        a = _Idle(ctypes.sizeof(_Idle), 0)
+        if not _u.GetLastInputInfo(ctypes.byref(a)):
+            return 0.0
+        now = ctypes.windll.kernel32.GetTickCount() & 0xFFFFFFFF
+        return ((now - a.time) & 0xFFFFFFFF) / 1000
+
+    class _Power(ctypes.Structure):
+        _fields_ = [("ac", ctypes.c_ubyte), ("flag", ctypes.c_ubyte), ("pct", ctypes.c_ubyte), ("saver", ctypes.c_ubyte),
+                    ("left", wintypes.DWORD), ("full", wintypes.DWORD)]
+
+    def saver_on():
+        a = _Power()
+        return bool(ctypes.windll.kernel32.GetSystemPowerStatus(ctypes.byref(a)) and a.saver == 1)
+
+    def saver_level(new=None):
+        """La percentuale sotto cui Windows accende il risparmio energetico; con new la cambia. 100 vuol dire subito. None se non si puo'."""
+        w, scheme, v = ctypes.WinDLL("powrprof"), ctypes.c_void_p(), wintypes.DWORD()
+        group, item = (ctypes.create_string_buffer(uuid.UUID(x).bytes_le) for x in ("de830923-a562-41af-a086-e3a2c6bad2da", "e69653ca-cf7f-4f05-aa73-cb833fa90ad4"))
+        if w.PowerGetActiveScheme(None, ctypes.byref(scheme)):
+            return None
+        try:
+            if new is not None and (w.PowerWriteDCValueIndex(None, scheme, group, item, wintypes.DWORD(new)) or w.PowerSetActiveScheme(None, scheme)):
+                return None
+            return None if w.PowerReadDCValueIndex(None, scheme, group, item, ctypes.byref(v)) else v.value
+        finally:
+            ctypes.windll.kernel32.LocalFree(scheme)
+
     _u.IsWindow.argtypes = _u.IsWindowVisible.argtypes = _u.IsIconic.argtypes = [wintypes.HWND]
     _u.MonitorFromWindow.argtypes, _u.MonitorFromWindow.restype = [wintypes.HWND, wintypes.DWORD], wintypes.HMONITOR
 
@@ -601,3 +725,6 @@ else:
     def is_below(hwnd, other): return False
     def monitors(): return 1
     def on_screen(hwnd): return True
+    def idle_seconds(): return 0.0
+    def saver_on(): return False
+    def saver_level(new=None): return None

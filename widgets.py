@@ -6,7 +6,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetricsF, QImage, QImageReader, QLinearGradient, QPainter, QPainterPath, QPen
 
 import i18n
-from core import weather_kind
+from core import saver_on, weather_kind
 from i18n import T
 
 INK, DIM, FAINT = QColor("#FFFFFF"), QColor(255, 255, 255, 165), QColor(255, 255, 255, 34)
@@ -171,7 +171,12 @@ class Kind:
     size0 = "m"
     source = ""             # media, mixer, disks
     keyboard = False
+    hint = ""               # cosa c'e' scritto nella casella vuota
     wheel = False
+    city = False            # chiede la citta' prima di andare sul desktop
+    moves = False           # si anima: frame() viene chiamata trenta volte al secondo
+    hovers = False          # vuole sapere dove passa il mouse
+    back = True             # ha uno sfondo
 
     def defaults(self):
         d = {"accent": self.accent, "opacity": 92, "scale": 100}
@@ -196,6 +201,25 @@ class Kind:
     def click(self, act, o, st, app): return False
 
     def double(self, act, o, st, app): return False
+
+    def field(self, o, st=None):
+        """Il posto della casella dove si scrive, o None se adesso non serve."""
+
+    def typed(self, s, o, st, app):
+        """Invio nella casella. Vero se va svuotata."""
+
+    def typing(self, s, o, st, app): pass
+
+    def hover(self, x, y, o, st, app): return False
+
+    def frame(self, o, st, app): return False
+
+    def tick(self, o, st, app):
+        """Una volta al secondo. Vero se c'e' qualcosa da salvare."""
+
+    def gone(self, st, app): pass
+
+    def notice(self): return ""
 
     def steps(self, app, o, put):
         """Quello che il widget chiede prima di andare sul desktop: [(titolo, riquadro, funzione che dice se si puo' continuare)]."""
@@ -254,7 +278,7 @@ class Meteo(Kind):
     id, name = "meteo", "Meteo"
     desc = "Temperatura e previsioni della tua città, anche ora per ora."
     words = "tempo temperatura previsioni pioggia sole neve gradi città vento umidità"
-    sizes, accent_name, wheel = ("s", "m", "l"), "", True
+    sizes, accent_name, wheel, city = ("s", "m", "l"), "", True, True
     options = [Opt("num", "Colore dei gradi", "color", "#4CA3FF"), Opt("light", "Chiarezza", "light", 0),
                Opt("bold", "Testo in grassetto", "bool", False),
                Opt("unit", "Temperatura", "choice", "c", [("c", "°C"), ("f", "°F")]),
@@ -423,6 +447,11 @@ class Batteria(Kind):
 
     def size(self, o): return (270, 116) if o["face"] else (190, 116)
 
+    def click(self, act, o, st, app):
+        app.save_energy()
+        st["asked"] = time.time()
+        return True
+
     def paint(self, p, o, ctx):
         w, h = self.size(o)
         if ctx.preview:
@@ -437,14 +466,25 @@ class Batteria(Kind):
             text(p, 18, 74, w - 36, 20, T("PC fisso"), 12, color=DIM)
             return
         alarm = pct <= 5 and not plug
-        color = INK if alarm else QColor("#FF9F43") if pct <= 20 and not plug else QColor(o["accent"])
-        card(p, w, h, o, "#B3202C" if alarm else None)
-        text(p, 18, 13, 150, 20, T("Batteria"), 14, 600)
+        low = pct <= 20 and not plug and not alarm
+        saving = low and (saver_on() or time.time() - ctx.state.get("asked", 0) < 5)
+        warn = low and not saving  # giallo, finche' non si accende il risparmio energetico
+        black = QColor("#17191D")
+        color = INK if alarm else black if warn else QColor("#FF5A50") if low else QColor(o["accent"])
+        card(p, w, h, {**o, "opacity": max(o["opacity"], 92)} if alarm or warn else o, "#B3202C" if alarm else "#F5C542" if warn else None)
+        text(p, 18, 13, 150, 20, T("Batteria"), 14, 600, black if warn else INK)
         text(p, 16, 31, 150, 46, f"{pct}%", 36, 600, color)
         sub = T("In carica" if plug and pct < 100 else "Carica completa" if plug else "Collega il caricatore" if alarm else "A batteria")
         if not plug and not alarm and o["left"] and secs and 0 < secs < 48 * 3600:
             sub = T("Restano") + (f" {secs // 3600} h {secs % 3600 // 60} min" if secs >= 3600 else f" {secs // 60} min")
         bw = 154
+        if warn:
+            pill(p, 16, 78, bw, 28, T("Risparmio energetico"), QColor("#C42B37"), INK, 12, r=7)
+            if not ctx.preview:
+                ctx.hit(12, 74, bw + 8, 36, "save", 0)
+            if o["face"]:
+                self.face(p, 186, 24, 68, pct / 100, QColor("#FFF1BF"), False, False)
+            return
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(255, 255, 255, 60) if alarm else FAINT)
         p.drawRoundedRect(QRectF(18, 77, bw, 6), 3, 3)
@@ -753,14 +793,18 @@ class Note(Kind):
     id, name = "note", "Note"
     desc = "Scrivi una nota, premi Invio e resta sul desktop."
     words = "appunti foglietto promemoria post-it scrivere lista"
-    accent, sizes, keyboard, wheel = "#F5C542", ("m", "l"), True, True
+    accent, sizes, keyboard, wheel, hint = "#F5C542", ("m", "l"), True, True, "Scrivi una nota e premi Invio"
 
     def defaults(self): return {**super().defaults(), "notes": []}
 
+    def typed(self, s, o, st, app):
+        o["notes"] = [s] + o["notes"]
+        st["top"] = 0
+        return True
+
     def size(self, o): return (300, 250) if o["size"] == "m" else (360, 420)
 
-    def field(self, o):
-        """Il posto della casella dove si scrive."""
+    def field(self, o, st=None):
         w, _ = self.size(o)
         return 14, 42, w - 28, 34
 
@@ -1530,7 +1574,9 @@ class Volume(Kind):
             p.drawArc(QRectF(x + 5, y - 8.5, 17, 17), -55 * 16, 110 * 16)
 
 
-KINDS = {k.id: k for k in (Meteo(), Orologio(), Calendario(), Note(), Timer(), Foto(), Musica(), Volume(), AppRapide(), Appunti(), Dispositivi(), Cpu(), CpuRam(), Rete(),
+from extra import Acqua, Caffe, FusiOrari, Oggi, Promemoria, SoleLuna, Stress  # noqa: E402  (usano le funzioni qui sopra)
+
+KINDS = {k.id: k for k in (Meteo(), Orologio(), FusiOrari(), Calendario(), SoleLuna(), Note(), Promemoria(), Timer(), Oggi(), Caffe(), Acqua(), Stress(), Foto(), Musica(), Volume(), AppRapide(), Appunti(), Dispositivi(), Cpu(), CpuRam(), Rete(),
                            Dischi(), Batteria())}
 
 
