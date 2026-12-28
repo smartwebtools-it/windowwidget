@@ -15,8 +15,11 @@ while pressed < 2 and time.monotonic() < end:
         if b:
             b.GetCurrentPattern(U.UIA_InvokePatternId).QueryInterface(U.IUIAutomationInvokePattern).Invoke()
             pressed += 1
-            print("premuto", pressed, flush=True)
+            print("premuto", pressed, time.strftime("%H:%M:%S"), flush=True)
     except Exception as e:
         print(repr(e), flush=True)
     time.sleep(1)
 print("fine, premuti", pressed, flush=True)
+from pycaw.pycaw import AudioUtilities  # noqa: E402
+
+print("casse", AudioUtilities.GetSpeakers().FriendlyName, "microfono", getattr(AudioUtilities.GetMicrophone(), "FriendlyName", "?"))
