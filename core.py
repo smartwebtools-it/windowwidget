@@ -521,7 +521,7 @@ class Toasts:
     """Le notifiche di Windows con un pulsante: restano finche' non si risponde. Se non si puo', fail() e se ne occupa l'icona."""
 
     def __init__(self, icon):
-        self.icon, self.todo, self.live, self.thread, self.error, self.shown = icon, queue.Queue(), {}, None, "", 0
+        self.icon, self.todo, self.live, self.thread, self.error, self.shown, self.said = icon, queue.Queue(), {}, None, "", 0, deque(maxlen=20)
 
     def show(self, key, words, button, act, fail, gone):
         if not WIN:
@@ -566,16 +566,15 @@ class Toasts:
                     off = 0
                 if off:
                     raise RuntimeError(f"notifiche spente: {off}")
-                t = self.make(words, button, act, fail, gone)
+                t = self.live[key] = self.make(key, words, button, act, fail, gone)
                 sender.show(t)
-                self.live[key] = t
                 self.shown += 1
             except Exception as e:
                 self.error = repr(e)
                 if rest:
                     fail()
 
-    def make(self, words, button, act, fail, gone):
+    def make(self, key, words, button, act, fail, gone):
         from xml.sax.saxutils import escape, quoteattr
         from winrt.windows.data.xml.dom import XmlDocument
         from winrt.windows.ui.notifications import ToastActivatedEventArgs, ToastNotification
@@ -584,13 +583,17 @@ class Toasts:
         d.load_xml('<toast scenario="reminder"><visual><binding template="ToastGeneric">'
                    f'<text>{escape(i18n.T("Promemoria"))}</text><text>{escape(words)}</text></binding></visual><audio silent="true"/><actions>'
                    f'<action content={quoteattr(button)} arguments="later" activationType="foreground"/>'
-                   '<action content="" arguments="dismiss" activationType="system"/></actions></toast>')
+                   f'<action content={quoteattr(i18n.T("Ignora"))} arguments="ignore" activationType="foreground"/></actions></toast>')
         t = ToastNotification(d)
 
         def pressed(_, e):
             try:
-                if e.as_(ToastActivatedEventArgs).arguments == "later":
+                what = e.as_(ToastActivatedEventArgs).arguments
+                self.said.append(what)
+                if what == "later":
                     act()
+                elif what == "ignore":
+                    gone()
             except Exception as x:
                 self.error = repr(x)
 
@@ -598,8 +601,13 @@ class Toasts:
             self.error = f"notifica rifiutata: {e.error_code}"
             fail()
         def closed(_, e):
-            if int(e.reason) == 0:  # chiusa da chi la guarda, non scaduta ne' tolta da noi
-                gone()
+            try:
+                why = int(e.reason)
+                self.said.append(why)
+                if key in self.live and why != 2:  # chiusa da chi la guarda (la X), non scaduta ne' tolta da noi
+                    gone()
+            except Exception as x:
+                self.error = repr(x)
         t.add_activated(pressed)
         t.add_dismissed(closed)
         t.add_failed(refused)

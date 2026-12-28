@@ -2475,7 +2475,7 @@ def selftest(qt, out):
         log.append(f"errori dei widget={getattr(app, 'store_error', '')!r}")
         log.append(f"voce: usata={app.voice.used!r} errore={app.voice.error!r}")
         log.append(f"dopo il clic sulla notifica: rimandati={[a['at'] > time.time() + 300 for c in cfg.data['widgets'] if c['kind'] == 'promemoria' for a in c['opts']['todo']]} errore={app.toasts.error!r}")
-        log.append(f"ignorato dalla notifica: sparito={not any(a['text'] == 'Da ignorare' for c in cfg.data['widgets'] if c['kind'] == 'promemoria' for a in c['opts']['todo'])}")
+        log.append(f"ignorato dalla notifica: sparito={not any(a['text'] == 'Da ignorare' for c in cfg.data['widgets'] if c['kind'] == 'promemoria' for a in c['opts']['todo'])} risposte={list(app.toasts.said)}")
         log.append(f"microfono: pronto={app.ear.ready!r} sentito={app.ear.heard!r} minuti={spoken} errore={app.ear.error!r}")
         if WIN:  # si fanno sparire i widget in tre modi, come quando si stacca il monitor
             import ctypes
