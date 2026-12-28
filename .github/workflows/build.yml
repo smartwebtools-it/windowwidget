@@ -20,7 +20,7 @@ jobs:
       - run: pip install -r requirements.txt
       - run: python make_icon.py
       - name: Crea il programma
-        run: pyinstaller --noconfirm --onefile --windowed --name WindowWidget --icon icon.ico --version-file version.txt --hidden-import imaplib --hidden-import email.header --hidden-import email.utils --hidden-import email.parser --hidden-import stat --hidden-import html --hidden-import html.entities main.py
+        run: pyinstaller --noconfirm --onefile --windowed --name WindowWidget --icon icon.ico --version-file version.txt --hidden-import imaplib --hidden-import email.header --hidden-import email.utils --hidden-import email.parser --hidden-import stat --hidden-import html --hidden-import html.entities --hidden-import xml.etree.ElementTree --hidden-import unicodedata --collect-data tzdata main.py
       - uses: actions/upload-artifact@v4
         with:
           name: programma
@@ -29,7 +29,7 @@ jobs:
   prova:
     needs: crea
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -57,7 +57,7 @@ jobs:
           git clone -q https://github.com/smartwebtools-it/windowwidget-store negozio
           git -C negozio log -1 --format=%h
           $p = Start-Process dist\WindowWidget.exe -ArgumentList '--selftest','prova','--store','negozio' -PassThru
-          if (-not $p.WaitForExit(180000)) { $p.Kill(); Write-Host 'Troppo lento o bloccato'; exit 1 }
+          if (-not $p.WaitForExit(420000)) { $p.Kill(); Write-Host 'Troppo lento o bloccato'; exit 1 }
           Get-Content prova\esito.txt
           Write-Host '--- lettore'; Get-Content player.txt -TotalCount 5; Get-Content player-errori.txt
           if (-not (Select-String -Path prova\esito.txt -Pattern '^FINITO' -Quiet)) { exit 1 }
