@@ -1,0 +1,5 @@
+premuto 1 21:38:10
+premuto 2 21:38:11
+ignorata 21:38:12
+fine, premuti 2
+casse Speakers (VB-Audio Virtual Cable) microfono ?

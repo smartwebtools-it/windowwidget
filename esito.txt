@@ -1,0 +1,112 @@
+versione=2.2.0
+store: ok, ['pacchi', 'animaletti', 'pianta', 'finestra', 'agenda', 'squadra', 'notizie', 'convertitore', 'occhi', 'stato', 'tempopc', 'gmail', 'cartella', 'monitor']
+caricati dallo store=['agenda', 'animaletti', 'cartella', 'convertitore', 'finestra', 'gmail', 'monitor', 'notizie', 'occhi', 'pacchi', 'pianta', 'squadra', 'stato', 'tempopc'] errore=
+finestra dello store: schede=14 anteprime=14
+meteo s visibile=True
+meteo m visibile=True
+meteo l visibile=True
+orologio s visibile=True
+orologio l visibile=True
+fusi m visibile=True
+fusi l visibile=True
+calendario s visibile=True
+calendario m visibile=True
+calendario l visibile=True
+sole s visibile=True
+note m visibile=True
+note l visibile=True
+promemoria m visibile=True
+promemoria l visibile=True
+timer m visibile=True
+timer l visibile=True
+oggi m visibile=True
+oggi l visibile=True
+caffe m visibile=True
+acqua m visibile=True
+stress s visibile=True
+foto s visibile=True
+foto m visibile=True
+foto l visibile=True
+musica s visibile=True
+musica m visibile=True
+volume m visibile=True
+volume l visibile=True
+app s visibile=True
+app m visibile=True
+app l visibile=True
+appunti m visibile=True
+dispositivi m visibile=True
+dispositivi l visibile=True
+cpu  visibile=True
+cpuram  visibile=True
+rete  visibile=True
+dischi s visibile=True
+dischi m visibile=True
+batteria  visibile=True
+agenda m visibile=True
+agenda l visibile=True
+animaletti m visibile=True
+cartella s visibile=True
+cartella m visibile=True
+cartella l visibile=True
+convertitore s visibile=True
+convertitore m visibile=True
+finestra m visibile=True
+finestra l visibile=True
+gmail s visibile=True
+gmail m visibile=True
+gmail l visibile=True
+monitor m visibile=True
+monitor l visibile=True
+notizie m visibile=True
+notizie l visibile=True
+occhi  visibile=True
+pacchi s visibile=True
+pacchi m visibile=True
+pacchi l visibile=True
+pianta s visibile=True
+pianta m visibile=True
+squadra m visibile=True
+squadra l visibile=True
+stato m visibile=True
+stato l visibile=True
+tempopc s visibile=True
+tempopc m visibile=True
+meteo=ok, ore 192, giorni 8, uv 0.0
+ricerca citta=Genova, Génova, Génova, Génova, Génova, Genova
+rete giu=964663 su=19469
+media: dati={'title': 'Brano di prova', 'artist': 'Smart Web Tools', 'cover': 9244, 'playing': True, 'next': False, 'prev': False, 'stop': True} errore=
+mixer: dati=[{'id': 'c:\\hostedtoolcache\\windows\\python\\3.12.10\\x64\\python.exe', 'exe': 'C:\\hostedtoolcache\\windows\\Python\\3.12.10\\x64\\python.exe', 'name': 'Python', 'vol': 1.0, 'mute': False}, {'id': 'd:\\a\\windowwidget\\windowwidget\\dist\\windowwidget.exe', 'exe': 'D:\\a\\windowwidget\\windowwidget\\dist\\WindowWidget.exe', 'name': 'Window Widget', 'vol': 1.0, 'mute': False}, {'id': 'pid0', 'exe': '', 'name': '', 'vol': 1.0, 'mute': False}] errore=
+disks: dati=[{'id': 'C:', 'name': 'Windows', 'total': 160939618304, 'free': 26040238080, 'used': 134899380224}, {'id': 'D:', 'name': 'Temp', 'total': 236205371392, 'free': 236001730560, 'used': 203640832}] errore=
+devices: dati=[] errore=
+clips: dati=['https://smartwebtools.dev/software/', 'immagine (200, 200)', 'Primo testo copiato'] errore=
+today: dati={'day': '2026-12-28', 'lang': 'it', 'facts': [{'year': 1943, 'text': 'I fratelli Cervi fatti prigionieri, vengono fucilati dai fascisti nel poligono di tiro di Reggio Emilia', 'url': 'https://it.wikipedia.org/wiki/Fratelli_Cervi'}, {'year': 457, 'text': "L'imperatore romano d'Oriente Leone I riconosce Maggioriano imperatore romano d'Occidente", 'url': 'https://it.wikipedia.org/wiki/Imperatori_bizantini'}, {'year': 1946, 'text': 'Mario De Cesare viene nominato commissario straordinario del Comune di Roma', 'url': 'https://it.wikipedia.org/wiki/Mario_De_Cesare'}, {'year': 1999, 'text': 'Saparmyrat Nyýazow viene proclamato presidente a vita (Turkmenbashi, padre dei Turkmeni) del Turkmenistan',  errore=
+agenda: dati={'AQAAANCMnd8BFdERjHoAwE/Cl+sBAAAApYt3SUv2fEm39ehjbT6+XQAAAAACAAAAAAAQZgAAAAEAACAAAADRb+nJgq2btX9rwsI+Qb3LSzoOYjgKx8y9LOjAZb0MYgAAAAAOgAAAAAIAACAAAACbUkaLHOEh4DAkniQmhT7y9ZxxFkD1YIDU8tD2LP6VsXAAAAAMW7OUEr5W6zM4QdpfsItqbgnBVrKjh3WG703sHhVVvSA091Hgrub8HPSSTSPAOQwnrkVz/mrQBlzLr84SG4uN2XxnMeqt+YrXRKySnDszpYf7iEDblJ/xCRTBTed8HpAmbJp8h3S63FLET7MHi048QAAAABVr3x0An0RmECjr5Sw4qlTGyGP6C+uqJ22taZAZO//KW9zs6ifcM81xAlWbBedC5eZQlIlHtYLdJuW2Hg2TLQk=': {'days': [(datetime.date(2026, 12, 28), []), (datetime.date(2026, 12, 29), [])], 'error': ''}} errore=
+cartella: dati={'C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\tmprs6w37eg': [{'name': 'a-verticale.png', 'path': 'C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\tmprs6w37eg\\a-verticale.png', 'time': 1798493867.5486326, 'dir': False}, {'name': 'b-orizzontale.png', 'path': 'C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\tmprs6w37eg\\b-orizzontale.png', 'time': 1798493867.622004, 'dir': False}, {'name': 'c-quadrata.png', 'path': 'C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\tmprs6w37eg\\c-quadrata.png', 'time': 1798493867.6718578, 'dir': False}]} errore=
+cambio: dati={'rates': {'CHF': 0.9237, 'GBP': 0.83538, 'JPY': 173.58, 'USD': 1.0677}, 'date': '2026-12-28'} errore=
+finestra: dati={'place': 'hongkong', 'image': <PySide6.QtGui.QImage(QSize(320, 240),format=QImage::Format_RGB32,depth=32,devicePixelRatio=1,bytesPerLine=1280,sizeInBytes=307200) at 0x000001A65E63D800>, 'at': 1798493875.045887} errore=
+gmail: dati={} errore=
+monitor: dati={'cpu': 22.7, 'gpu': 37.45309564138425, 'cpu_t': None, 'gpu_t': None, 'gpu_name': '', 'hist': {'cpu': deque([42.8, 6.2, 40.4, 64.4, 15.9, 21.1, 10.0, 13.8, 12.4, 11.2, 24.1, 24.4, 12.6, 16.0, 22.7], maxlen=3600), 'gpu': deque([None, 0.0, 36.91948443725339, 57.40075448956878, 56.490815224779936, 60.6598352944582, 58.668099045844954, 54.45736956816648, 60.378324063842385, 59.221332895232024, 60.88610638153975, 58.9774324811123, 57.496250151143144, 56.71608517555649, 37.45309564138425], maxlen=3600), 'cpu_t': deque([None, None, None, None, None, None, None, None, None, None, None, None, None, None, None], maxlen=3600), 'gpu_t': deque([None, None, None, None, None, None, None, None, None, None,  errore=
+notizie: dati={'lang': 'it', 'name': 'ANSA', 'rows': [{'text': "L'attacco Usa a Cuba, i danni a L'Avana e le reazioni", 'url': 'https://www.ansa.it/sito/photogallery/primopiano/2026/12/28/lattacco-usa-a-cuba-i-danni-a-lavana-e-le-reazioni_c9d22534-3bf9-41e0-b627-23e9b687eb9a.html'}, {'text': "Il turismo a Cuba crollato del 90%, 20mila l'anno dall'Italia", 'url': 'https://www.ansa.it/canale_viaggi/notizie/mondo/2026/12/28/il-turismo-a-cuba-crollato-del-90-20mila-lanno-dallitalia_adf836f7-b095-4b74-bb23-c502bd28cc4d.html'}, {'text': 'Il Ciao compie 60 anni nel 2027, motorino simbolo della Generazione X', 'url': 'https://www.ansa.it/canale_motori/notizie/due_ruote/2026/12/28/il-ciao-compie-60-anni-nel-2027-m errore=
+pacchi: dati={} errore=
+squadra: dati={'3263': {'next': [{'id': '401875057', 'at': 1798889400.0, 'slug': 'ita.1', 'home': {'id': '2925', 'name': 'Cagliari', 'logo': 'https://a.espncdn.com/i/teamlogos/soccer/500/2925.png', 'score': 0}, 'away': {'id': '3263', 'name': 'Genoa', 'logo': 'https://a.espncdn.com/i/teamlogos/soccer/500/3263.png', 'score': 0}, 'fixed': True, 'state': 'pre', 'what': 'STATUS_SCHEDULED', 'clock': "0'"}, {'id': '401875126', 'at': 1799170200.0, 'slug': 'ita.1', 'home': {'id': '3263', 'name': 'Genoa', 'logo': 'https://a.espncdn.com/i/teamlogos/soccer/500/3263.png', 'score': 0}, 'away': {'id': '4007', 'name': 'Monza', 'logo': 'https://a.espncdn.com/i/teamlogos/soccer/500/4007.png', 'score': 0}, 'fixed': True, 's errore=
+stato: dati={'state': {'WhatsApp': 'g', 'Instagram': 'g', 'Gmail': 'g', 'YouTube': 'g', 'Facebook': 'g', 'Spotify': 'g', 'TikTok': 'g', 'Netflix': 'g', 'Amazon': 'g', 'X': 'g', 'ChatGPT': 'g', 'Discord': 'g'}, 'at': 1798493875.2811022} errore=
+risparmio energetico: soglia=0 a cento=100 rimessa=True acceso=False
+avviso della batteria: visibile=True sopra tutto=True
+fermo da=156.9 s
+promemoria: notifiche mostrate=3 errore='' suonati=[False, True, True] rimandati dal pulsante=[True, False, False]
+app trovate=168 con icona=40 su 40: ['7-Zip File Manager', '7-Zip Help', 'Anaconda PowerShell Prompt', 'Anaconda Prompt', 'Application Stack Builder', 'Application Verifier (WOW)', 'Application Verifier (X64)', 'Azure Arc Setup', 'Azure Cosmos DB Emulator', 'Blend for Visual Studio', 'Calculator', 'Character Map']
+avvio di Calculator=True
+mostra desktop: alzati=0 su 70
+dopo i comandi: volume=[('Python', 0.37), ('Window Widget', 1.0), ('', 1.0)] in riproduzione=False
+cambio dimensione: errori=[]
+errori dei widget=''
+voce: usata='Microsoft David - English (United States)' errore=''
+dopo il clic sulla notifica: rimandati=[True, True] errore=''
+ignorato dalla notifica: sparito=False risposte=['later', 1, 'later', 1, 'ignore', 1]
+microfono: pronto='en-US' sentito='[0 snooze for fifteen minutes 0]' minuti=[15] errore=''
+fatti sparire: 70 su 70
+tornati da soli: mancano=[]
+dopo la riapertura: problemi=[]
+aggiornamenti=latest 
+FINITO
