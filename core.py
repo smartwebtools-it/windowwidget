@@ -558,8 +558,14 @@ class Toasts:
                         sender.hide(t)
                     continue
                 words, button, act, fail = rest
-                if not sender or int(sender.setting):
-                    raise RuntimeError(self.error or f"notifiche spente: {int(sender.setting)}")
+                if not sender:
+                    raise RuntimeError(self.error)
+                try:
+                    off = int(sender.setting)
+                except OSError:  # la prima volta Windows non conosce ancora il programma
+                    off = 0
+                if off:
+                    raise RuntimeError(f"notifiche spente: {off}")
                 t = self.make(words, button, act, fail)
                 sender.show(t)
                 self.live[key] = t
