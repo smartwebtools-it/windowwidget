@@ -1240,14 +1240,23 @@ class Main(QWidget):
         self.resize(min(1040, a.width() - 40), min(780, a.height() - 60))
         self.lay = QVBoxLayout(self)
         self.lay.setContentsMargins(0, 0, 0, 0)
-        self.page, self.query = "gallery", ""
+        self.page, self.query, self.area, self.shown_page = "gallery", "", None, ""
         dark_title(self)
         self.build()
 
     def build(self):
+        """Ridisegna la finestra. Se la pagina e' la stessa, resta scorsa dov'era."""
+        try:
+            top = self.area.verticalScrollBar().value() if self.area and self.shown_page == self.page else 0
+        except RuntimeError:
+            top = 0
+        self.area, self.shown_page = None, self.page
         clear(self.lay)
         self.previews = []
         self.welcome() if not self.app.cfg.data["welcomed"] else self.home()
+        if top and self.area:
+            self.area.widget().adjustSize()
+            QTimer.singleShot(0, self.area, lambda a=self.area: a.verticalScrollBar().setValue(top))
 
     def bar(self):
         h = QHBoxLayout()
@@ -1464,7 +1473,8 @@ class Main(QWidget):
         self.grid.setContentsMargins(0, 4, 10, 24)
         self.grid.setSpacing(16)
         self.grid.setAlignment(Qt.AlignTop)
-        v.addWidget(scroll(inner), 1)
+        self.area = scroll(inner)
+        v.addWidget(self.area, 1)
         self.cards = cards
         self.none = label(T("Nessun widget trovato"), "dim")
         self.cols = 0
@@ -1639,7 +1649,9 @@ class App:
         self.system.tick.connect(self.tick)
         for name, s in self.sources.items():
             self.link(name, s)
-        self.store.changed.connect(lambda: self.rebuild() if self.main.page == "store" else None)
+        self.shop_soon = QTimer(singleShot=True, interval=150)  # le anteprime arrivano a raffica: si ridisegna una volta sola
+        self.shop_soon.timeout.connect(lambda: self.main.build() if self.main.page == "store" else None)
+        self.store.changed.connect(lambda: self.shop_soon.start() if not self.shop_soon.isActive() else None)
         self.store.installed.connect(self.got_kind)
         self.updater.changed.connect(self.news)
         self.updater.ready.connect(self.restart)
@@ -2166,16 +2178,16 @@ def selftest(qt, out):
                 c = {"id": core.new_id(), "kind": k.id, "x": x, "y": y, "opts": o}
                 cfg.data["widgets"].append(c)
                 app.spawn(c)
-        QTimer.singleShot(1500, lambda: QApplication.clipboard().setText("Primo testo copiato"))
-        QTimer.singleShot(3000, lambda: QApplication.clipboard().setImage(logo(200).toImage()))
-        QTimer.singleShot(4500, lambda: QApplication.clipboard().setText("https://smartwebtools.dev/software/"))
+        QTimer.singleShot(6000, lambda: QApplication.clipboard().setText("Primo testo copiato"))
+        QTimer.singleShot(8000, lambda: QApplication.clipboard().setImage(logo(200).toImage()))
+        QTimer.singleShot(10000, lambda: QApplication.clipboard().setText("https://smartwebtools.dev/software/"))
 
         def secret():
             d = QMimeData()
             d.setText("password-segreta")
             d.setData('application/x-qt-windows-mime;value="ExcludeClipboardContentFromMonitorProcessing"', b"1")
             QApplication.clipboard().setMimeData(d)
-        QTimer.singleShot(6000, secret)
+        QTimer.singleShot(12000, secret)
         if extra:  # la finestra dello store, finche' e' aperta
             QTimer.singleShot(500, lambda: app.main.go("store"))
 
@@ -2183,8 +2195,8 @@ def selftest(qt, out):
                 app.main.grab().save(f"{out}/2-store.png")
                 log.append(f"finestra dello store: schede={len(app.main.cards)} anteprime={len(app.store.pics)}")
                 app.main.go("gallery")
-            QTimer.singleShot(7000, shop)
-        QTimer.singleShot(9000, step2)
+            QTimer.singleShot(11000, shop)
+        QTimer.singleShot(15000, step2)
 
     def step2():
         app.main.grab().save(f"{out}/2-galleria.png")
@@ -2220,7 +2232,7 @@ def selftest(qt, out):
         except Exception as e:
             log.append(f"risparmio energetico: ERRORE {e!r}")
         log.append(f"fermo da={core.idle_seconds():.1f} s")
-        for l in ("en", "it"):
+        for l in ("it", "en"):
             i18n.set_lang(l)
             app.voice.say(T("Inspira"))
         i18n.set_lang(cfg.data["lang"])

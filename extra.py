@@ -754,7 +754,9 @@ class Promemoria(Kind):
                 core.play_chime()
         return bool(due)
 
-    def frame(self, o, st, app): return any(a["rung"] for a in o["todo"])
+    def frame(self, o, st, app):
+        st["skip"] = (st.get("skip", 0) + 1) % 3
+        return not st["skip"] and any(a["rung"] for a in o["todo"])
 
     def paint(self, p, o, ctx):
         w, h = self.size(o)
