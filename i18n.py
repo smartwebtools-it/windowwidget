@@ -382,7 +382,7 @@ TEXTS = {
         "Window Widget keeps running here, near the clock.", "Window Widget reste actif ici, près de l’horloge.",
         "Window Widget sigue activo aquí, junto al reloj.", "Window Widget läuft hier neben der Uhr weiter."),
     # versione 1.4: Widget Store
-    "Widget salvati": ("Saved widgets", "Widgets enregistrés", "Widgets guardados", "Gespeicherte Widgets"),
+    "Libreria": ("Library", "Bibliothèque", "Biblioteca", "Bibliothek"),
     "Widget Store": ("Widget Store", "Widget Store", "Widget Store", "Widget Store"),
     "Sul desktop": ("On the desktop", "Sur le bureau", "En el escritorio", "Auf dem Desktop"),
     "Carico i widget…": ("Loading widgets…", "Chargement des widgets…", "Cargando widgets…", "Widgets werden geladen…"),
@@ -474,6 +474,27 @@ TEXTS = {
     "Scrivi qui sotto cosa vuoi ricordare, con il giorno e l'ora.": ("Type below what you want to remember, with the day and time.", "Écrivez ci-dessous ce que vous voulez retenir, avec le jour et l’heure.", "Escribe abajo lo que quieres recordar, con el día y la hora.", "Schreib unten, woran du denken willst, mit Tag und Uhrzeit."),
     "Non ho capito quando. Scrivi anche il giorno e l'ora, per esempio «domani alle 18».": ("I did not get when. Add the day and time, for example “tomorrow at 6 pm”.", "Je n’ai pas compris quand. Ajoutez le jour et l’heure, par exemple « demain à 18 h ».", "No he entendido cuándo. Añade el día y la hora, por ejemplo «mañana a las 18».", "Wann genau? Schreib Tag und Uhrzeit dazu, zum Beispiel „morgen um 18 Uhr“."),
     "Quest'ora è già passata. Scrivine una che deve ancora arrivare.": ("That time has already passed. Type one still to come.", "Cette heure est déjà passée. Indiquez-en une à venir.", "Esa hora ya ha pasado. Escribe una que aún no haya llegado.", "Diese Zeit ist schon vorbei. Gib eine spätere ein."),
+    # versione 2.1
+    "Elimina tutti i widget": ("Delete all widgets", "Supprimer tous les widgets", "Eliminar todos los widgets", "Alle Widgets löschen"),
+    "Scegli se toglierli solo dal desktop o eliminare anche quelli scaricati.": ("Choose whether to take them off the desktop only or also delete the downloaded ones.", "Choisissez de les retirer du bureau seulement ou de supprimer aussi ceux téléchargés.", "Elige si quitarlos solo del escritorio o eliminar también los descargados.", "Wähle, ob nur vom Desktop entfernt oder auch die geladenen gelöscht werden."),
+    "Elimina": ("Delete", "Supprimer", "Eliminar", "Löschen"),
+    "Eliminare tutti i widget?": ("Delete all widgets?", "Supprimer tous les widgets ?", "¿Eliminar todos los widgets?", "Alle Widgets löschen?"),
+    "I widget spariscono dal desktop, con le loro note, i promemoria e le impostazioni.": ("The widgets disappear from the desktop, with their notes, reminders and settings.", "Les widgets disparaissent du bureau, avec leurs notes, rappels et réglages.", "Los widgets desaparecen del escritorio, con sus notas, recordatorios y ajustes.", "Die Widgets verschwinden vom Desktop, samt Notizen, Erinnerungen und Einstellungen."),
+    "«Rimuovi widget scaricati» elimina dal PC anche quelli presi dal Widget Store: per riaverli dovrai scaricarli di nuovo.": ("“Remove downloaded widgets” also deletes from the PC the ones from the Widget Store: to get them back you must download them again.", "« Supprimer les widgets téléchargés » efface aussi du PC ceux du Widget Store : pour les retrouver, il faudra les télécharger à nouveau.", "«Eliminar widgets descargados» borra también del PC los del Widget Store: para recuperarlos tendrás que descargarlos de nuevo.", "„Geladene Widgets löschen“ entfernt auch die aus dem Widget Store vom PC: Um sie wieder zu nutzen, musst du sie neu laden."),
+    "Rimuovi solo dal desktop": ("Remove from desktop only", "Retirer du bureau seulement", "Quitar solo del escritorio", "Nur vom Desktop entfernen"),
+    "Rimuovi widget scaricati": ("Remove downloaded widgets", "Supprimer les widgets téléchargés", "Eliminar widgets descargados", "Geladene Widgets löschen"),
+    "Metti in priorità": ("Set as priority", "Mettre en priorité", "Dar prioridad", "Als wichtig markieren"),
+    "Al giorno e all'ora esatti, oltre alla notifica, una voce legge ad alta voce il testo del promemoria. I promemoria in priorità stanno sempre in cima.": ("At the exact day and time, besides the notification, a voice reads the reminder aloud. Priority reminders always stay at the top.", "Au jour et à l’heure exacts, en plus de la notification, une voix lit le rappel à haute voix. Les rappels prioritaires restent toujours en haut.", "El día y a la hora exactos, además de la notificación, una voz lee el recordatorio en voz alta. Los recordatorios con prioridad están siempre arriba.", "Genau zur richtigen Zeit liest neben der Benachrichtigung eine Stimme die Erinnerung vor. Wichtige Erinnerungen stehen immer oben."),
+    "Rimanda a voce": ("Snooze by voice", "Reporter à la voix", "Aplazar con la voz", "Per Stimme verschieben"),
+    "Dopo la lettura puoi dire «rimanda» o «rimanda di 15 minuti». Il microfono ascolta solo per 8 secondi e la tua voce non esce dal PC.": ("After the reading you can say “snooze” or “snooze for 15 minutes”. The microphone listens for 8 seconds only and your voice never leaves the PC.", "Après la lecture, dites « reporte » ou « reporte de 15 minutes ». Le micro n’écoute que 8 secondes et votre voix ne quitte pas le PC.", "Tras la lectura puedes decir «aplaza» o «aplaza 15 minutos». El micrófono escucha solo 8 segundos y tu voz no sale del PC.", "Nach dem Vorlesen kannst du „später“ oder „später um 15 Minuten“ sagen. Das Mikrofon hört nur 8 Sekunden zu und deine Stimme verlässt den PC nicht."),
+    "Non mostrare più": ("Don't show again", "Ne plus afficher", "No volver a mostrar", "Nicht mehr anzeigen"),
+    "Attiva": ("Turn on", "Activer", "Activar", "Aktivieren"),
+    "Rimanda a voce, con il microfono": ("Snooze by voice, with the microphone", "Reporter à la voix, avec le micro", "Aplazar con la voz, con el micrófono", "Per Stimme verschieben, mit Mikrofon"),
+    "Ok, promemoria rimandato": ("Okay, reminder snoozed", "D’accord, rappel reporté", "Vale, recordatorio aplazado", "Okay, Erinnerung verschoben"),
+    "Promemoria": ("Reminder", "Rappel", "Recordatorio", "Erinnerung"),
+    "Ti ascolto: di' «rimanda»": ("Listening: say “snooze”", "Je vous écoute : dites « reporte »", "Te escucho: di «aplaza»", "Ich höre zu: sag „später“"),
+    "Non riesco ad ascoltarti. Controlla il microfono nelle impostazioni di Windows.": ("I can't hear you. Check the microphone in Windows settings.", "Je ne vous entends pas. Vérifiez le micro dans les paramètres Windows.", "No puedo oírte. Revisa el micrófono en la configuración de Windows.", "Ich kann dich nicht hören. Prüfe das Mikrofon in den Windows-Einstellungen."),
+    "Rimanda di 10 minuti": ("Snooze for 10 minutes", "Reporter de 10 minutes", "Aplazar 10 minutos", "Um 10 Minuten verschieben"),
 }
 
 

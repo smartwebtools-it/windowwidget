@@ -584,7 +584,7 @@ class Stress(Kind):
 
 # ---------- promemoria ----------
 WORDS = {  # per ogni lingua: oggi, domani, dopodomani, stasera, fra N minuti/ore/giorni, alle N, mattina, pomeriggio o sera
-    "it": (r"oggi", r"domani", r"dopodomani", r"stasera|stanotte", r"(?:tra|fra)\s+", r"minut[oi]|min", r"or[ae]", r"giorn[oi]", r"(?:alle|all'|all’|ore|h|per le|dalle)\s*",
+    "it": (r"oggi", r"domani", r"dopo ?domani", r"stasera|stanotte", r"(?:tra|fra)\s+", r"minut[oi]|min", r"or[ae]", r"giorn[oi]", r"(?:alle|all'|all’|ore|h|per le|dalle)\s*",
            r"(?:di|del|la)\s*(?:mattin[ao]|mattinata)|stamattina|mattina", r"(?:di|del|la|nel)?\s*(?:pomeriggio|sera)|stasera"),
     "en": (r"today", r"tomorrow", r"day after tomorrow", r"tonight", r"in\s+", r"min(?:ute)?s?", r"hours?", r"days?", r"at\s*", r"in the morning|a\.?m\.?\b", r"in the (?:afternoon|evening)|p\.?m\.?\b|tonight"),
     "fr": (r"aujourd['’]hui", r"demain", r"après[- ]demain", r"ce soir", r"dans\s+", r"min(?:ute)?s?", r"heures?", r"jours?", r"(?:à|a|vers)\s*", r"du matin|ce matin", r"de l['’]après-midi|du soir|ce soir"),
@@ -592,6 +592,68 @@ WORDS = {  # per ogni lingua: oggi, domani, dopodomani, stasera, fra N minuti/or
     "de": (r"heute", r"morgen", r"übermorgen", r"heute abend", r"in\s+", r"min(?:ute[n]?)?", r"stunden?", r"tage?n?", r"(?:um|gegen)\s*", r"morgens|vormittags|früh", r"nachmittags|abends|(?:heute|morgen) abend"),
 }
 ONE = {"un": 1, "uno": 1, "una": 1, "un'": 1, "a": 1, "an": 1, "one": 1, "une": 1, "ein": 1, "eine": 1, "einer": 1, "einem": 1, "mezz'": .5}
+# i numeri scritti in lettere, da 1 a 20 e poi 30, 40, 50: gli altri si compongono
+UNITS = {
+    "it": "uno due tre quattro cinque sei sette otto nove dieci undici dodici tredici quattordici quindici sedici diciassette diciotto diciannove venti trenta quaranta cinquanta",
+    "en": "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty thirty forty fifty",
+    "fr": "une deux trois quatre cinq six sept huit neuf dix onze douze treize quatorze quinze seize dix-sept dix-huit dix-neuf vingt trente quarante cinquante",
+    "es": "una dos tres cuatro cinco seis siete ocho nueve diez once doce trece catorce quince dieciséis diecisiete dieciocho diecinueve veinte treinta cuarenta cincuenta",
+    "de": "ein zwei drei vier fünf sechs sieben acht neun zehn elf zwölf dreizehn vierzehn fünfzehn sechzehn siebzehn achtzehn neunzehn zwanzig dreißig vierzig fünfzig"}
+
+
+def _numbers(lang):
+    w = UNITS[lang].split()
+    d = {x: i + 1 for i, x in enumerate(w[:20])}
+    d.update({x: 10 * (i + 3) for i, x in enumerate(w[20:])})
+    for i, x in enumerate(w[19:]):
+        ten = 10 * (i + 2)
+        for n, u in enumerate(w[:9], 1):
+            if lang == "it":
+                d[(x[:-1] if n in (1, 8) else x) + u] = ten + n
+                if n == 1:
+                    d[x[:-1] + "un"] = ten + n
+                if n == 3:
+                    d[x + "tré"] = ten + n
+            elif lang == "en":
+                d[x + "-" + u] = d[x + " " + u] = ten + n
+            elif lang == "fr":
+                d[x + ("-et-" if n == 1 else "-") + u] = d[x + (" et " if n == 1 else " ") + u] = ten + n
+            elif lang == "es":
+                d[x + " y " + u] = ten + n
+                if ten == 20:
+                    d["veinti" + {"dos": "dós", "tres": "trés", "seis": "séis"}.get(u, u)] = ten + n
+            else:
+                d[u + "und" + x] = ten + n
+    return d
+
+
+NUMBERS = {x: _numbers(x) for x in UNITS}
+# «e trenta» dopo l'ora, «e mezza», «e un quarto», «meno un quarto»
+AND = {"it": (r"e\s+", r"e mezz[ao]", r"e un quarto", r"meno un quarto"), "en": (r"", None, None, None), "fr": (r"heures?\s+", r"(?:heures? )?et demie", r"(?:heures? )?et quart", r"(?:heures? )?moins le quart"),
+       "es": (r"y\s+", r"y media", r"y cuarto", r"menos cuarto"), "de": (r"uhr\s+", None, None, None)}
+FIRST = {"en": ((r"half past", 30), (r"(?:a )?quarter past", 15), (r"(?:a )?quarter to", -15)), "de": ((r"halb", -30), (r"viertel nach", 15), (r"viertel vor", -15))}
+
+
+def in_digits(s, lang):
+    """Le ore scritte in lettere diventano cifre: «alle dodici e mezza» -> «alle 12:30»."""
+    inn, mins, hours, days, at = WORDS[lang][4:9]
+    nums = NUMBERS[lang]
+    word = "|".join(sorted(map(re.escape, nums), key=len, reverse=True))
+    val = lambda x: nums[x] if x in nums else int(x)
+
+    def clock(pre, h, m):
+        t = (h * 60 + m) % 1440
+        return f"{pre}{t // 60}:{t % 60:02}"
+    for w, m in FIRST.get(lang, ()):
+        s = re.sub(rf"(?<!\w)(?:{at})?{w} ({word}|\d{{1,2}})(?![\w:])", lambda x, m=m: clock("at " if lang == "en" else "um ", val(x[1]), m), s)
+    s = re.sub(rf"((?<!\w){at})({word})(?!\w)", lambda x: x[1] + str(nums[x[2]]), s)
+    s = re.sub(rf"((?<!\w){inn})({word})(?=\s*(?:{mins}|{hours}|{days})(?!\w))", lambda x: x[1] + str(nums[x[2]]), s)
+    plus, half, quarter, less = AND[lang]
+    for w, m in ((half, 30), (quarter, 15), (less, -15)):
+        if w:
+            s = re.sub(rf"((?<!\w){at})(\d{{1,2}}) {w}(?!\w)", lambda x, m=m: clock(x[1], int(x[2]), m), s)
+    tail = "" if lang != "en" else r"(?!\s*(?:%|euro|pounds|dollars))"
+    return re.sub(rf"((?<!\w){at})(\d{{1,2}})\s+{plus}({word}|[0-5]\d)(?![\w:.,/]){tail}", lambda x: clock(x[1], int(x[2]), val(x[3])) if val(x[3]) > 9 and int(x[2]) < 24 else x[0], s)
 
 
 def read_when(s, now=None, lang=None):
@@ -600,7 +662,8 @@ def read_when(s, now=None, lang=None):
     today, tomorrow, after, tonight, inn, mins, hours, days, at, morning, evening = WORDS[lang]
     s = " " + " ".join(s.lower().replace("’", "'").split()) + " "
     if lang == "it":
-        s = s.replace(" all'una ", " alle 13 ")
+        s = re.sub(r" all'una(?!\w)", " alle 13", s)
+    s = in_digits(s, lang)
     has = lambda r: re.search(rf"(?<!\w)(?:{r})(?!\w)", s)
     # fra dieci minuti, fra un'ora e mezza, fra due giorni
     if lang == "it" and has(r"(?:tra|fra) mezz'ora"):
@@ -651,7 +714,9 @@ def read_when(s, now=None, lang=None):
     h = mi = None
     num = r"(\d{1,2})(?:\s*(?:[:.,h]|uhr|h)\s*(\d{2}))?"
     x = re.search(rf"(?<!\w){at}{num}(?!\d)(?!\s*(?:%|euro|€))( e mezz[ao]| e un quarto)?", rest) or re.search(r"(?<![\d/.])(\d{1,2})\s*(?::|h)\s*(\d{2})(?!\d)", rest) \
-        or re.search(r"(?<![\d/.])(\d{1,2})\s*()(?=[ap]\.?m\.?\b|uhr|h\b|heures)", rest)
+        or re.search(r"(?<![\d/.])(\d{1,2})\s*()(?=[ap]\.?m\.?\b|uhr|h\b|heures)", rest) \
+        or day and (re.search(r"(?<![\d/.,])([01]?\d|2[0-3])\.([0-5]\d)(?![\d.,]|\s*(?:€|euro|eur|\$|kg|km|l\b|%))", rest)  # «domani 12.30»
+                    or re.search(rf"(?<!\w)(?:{after}|{tomorrow}|{today})\s+([01]?\d|2[0-3])()\s*$", rest))  # «domani 18»
     if x:
         h, mi = int(x[1]), int(x[2] or 0)
         if x.re.groups >= 3 and x[3]:
@@ -693,6 +758,65 @@ def real_day(now, d, m, y):
         return None
 
 
+def odd_day(s, t, lang=None):
+    """«lunedì 17 novembre 2028», ma quel giorno e' un venerdi': l'avviso da mostrare, o niente."""
+    lang = lang or i18n.lang()
+    plain = lambda x: x.replace("ì", "i").replace("i'", "i")
+    s = " " + " ".join(s.lower().replace("’", "'").split()) + " "
+    if lang == "it":
+        s = plain(s)
+    months = i18n.MONTHS[lang].lower().replace(" ", "|")
+    for i, name in enumerate(i18n.DAYS[lang].lower().split()):
+        if re.search(rf"(?<!\w){plain(name) if lang == 'it' else name},?\s+(?:(?:il|the|le|el|der|den|dem)\s+|l')?(?:\d{{1,2}}(?:\.|°|º|st|nd|rd|th|er)?\s*(?:de\s+|of\s+)?(?:{months}|[/.-]\s*\d)|(?:{months})\s+\d)", s) and i != t.weekday():
+            m, d = i18n.MONTHS[lang].split()[t.month - 1], i18n.DAYS[lang].split()[t.weekday()]
+            a = "l'" if t.day in (1, 8, 11) else "il "
+            return {"it": f"Attenzione, {a}{t.day} {m} {t.year} è {'una' if t.weekday() == 6 else 'un'} {d}.", "en": f"Careful, {t.day} {m} {t.year} is a {d}.",
+                    "fr": f"Attention, le {t.day}{'er' if t.day == 1 else ''} {m} {t.year} est un {d}.", "es": f"Atención, el {t.day} de {m} de {t.year} es {d}.",
+                    "de": f"Achtung, der {t.day}. {m} {t.year} ist ein {d}."}[lang]
+    return ""
+
+
+def bell(p, x, y, on, c=None):
+    """La campanella: rossa e piena quando il promemoria ha la priorita'."""
+    c = QColor("#FF453A") if on else c or QColor("#C9CED8")
+    q = QPainterPath(QPointF(x - 7.5, y + 4))
+    q.cubicTo(QPointF(x - 4.5, y + 1), QPointF(x - 5.5, y - 7), QPointF(x, y - 7))
+    q.cubicTo(QPointF(x + 5.5, y - 7), QPointF(x + 4.5, y + 1), QPointF(x + 7.5, y + 4))
+    q.closeSubpath()
+    p.setBrush(c if on else Qt.NoBrush)
+    p.setPen(QPen(c, 1.7, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+    p.drawPath(q)
+    p.drawLine(QPointF(x, y - 8.5), QPointF(x, y - 7))
+    p.setBrush(Qt.NoBrush)
+    p.drawArc(QRectF(x - 2.5, y + 3.5, 5, 5), 200 * 16, 140 * 16)
+
+
+# come si dice «rimanda», e «rimandalo di dieci minuti»: {} e' il numero in lettere
+LATER = {"it": ("rimanda,rimandalo,rimandala,posticipa,posticipalo,rinvia,rinvialo", "{0} di {1} minuti,{0} {1} minuti", {30: "{0} di mezz'ora", 60: "{0} di un'ora"}),
+         "en": ("snooze,postpone,postpone it,remind me later,delay", "{0} by {1} minutes,{0} for {1} minutes,{0} {1} minutes", {30: "{0} for half an hour", 60: "{0} for an hour"}),
+         "fr": ("reporte,reporter,repousse,rappelle-moi plus tard", "{0} de {1} minutes,{0} {1} minutes", {30: "{0} d'une demi-heure", 60: "{0} d'une heure"}),
+         "es": ("aplaza,aplázalo,pospón,posponer,retrasa", "{0} {1} minutos", {30: "{0} media hora", 60: "{0} una hora"}),
+         "de": ("später,verschieben,verschiebe,erinnere mich später", "{0} um {1} minuten,{0} {1} minuten", {30: "{0} um eine halbe stunde", 60: "{0} um eine stunde"})}
+SNOOZE = 10
+
+
+def later_phrases(lang):
+    """Tutte le frasi che la voce puo' riconoscere -> di quanti minuti rimandare."""
+    verbs, forms, more = LATER[lang]
+    names = {}
+    for w, n in NUMBERS[lang].items():
+        names.setdefault(n, w)
+    out = {}
+    for v in verbs.split(","):
+        out[v] = SNOOZE
+        for n in (*range(2, 21), 25, 30, 35, 40, 45, 50, 55):
+            for f in forms.split(","):
+                out[f.format(v, names[n])] = n
+        for n, f in more.items():
+            out[f.format(v)] = n
+    return out
+
+
 def say_when(t, now=None):
     """«Oggi 18:00», «Domani 9:00», «Venerdì 18:00», «5 gennaio 18:00»."""
     now = now or datetime.now()
@@ -708,7 +832,8 @@ class Promemoria(Kind):
     desc = "Scrivi «chiamare il nonno alle 18»: all'ora giusta ti avvisa."
     words = "ricorda avviso notifica sveglia impegni appuntamento cose da fare"
     accent, sizes, keyboard, wheel, moves, hint = "#A78BFA", ("m", "l"), True, True, True, "Es. chiamare il nonno alle 18"
-    options = [Opt("sound", "Suono all'ora giusta", "bool", True)]
+    options = [Opt("sound", "Suono all'ora giusta", "bool", True), Opt("listen", "Rimanda a voce, con il microfono", "bool", False)]
+    BACK = 600  # se il PC era spento, la voce legge solo i promemoria scaduti da meno di dieci minuti
 
     def defaults(self): return {**super().defaults(), "todo": []}
 
@@ -729,30 +854,114 @@ class Promemoria(Kind):
         t = read_when(s)
         now = datetime.now()
         if t is None or t < now - timedelta(minutes=1):
+            st["till"] = math.inf
             st["help"] = "Non ho capito quando. Scrivi anche il giorno e l'ora, per esempio «domani alle 18»." if t is None else "Quest'ora è già passata. Scrivine una che deve ancora arrivare."
             return False
-        st["help"] = ""
-        o["todo"] = sorted(o["todo"] + [{"text": s, "at": t.timestamp(), "rung": False}], key=lambda a: a["at"])
+        st["help"], st["till"] = odd_day(s, t), time.monotonic() + 45
+        o["todo"] = self.order(o["todo"] + [{"text": s, "at": t.timestamp(), "rung": False}])
         return True
+
+    @staticmethod
+    def order(todo):
+        """Prima quelli con la priorita', poi in ordine di ora."""
+        return sorted(todo, key=lambda a: (not a.get("top"), a["at"]))
 
     def typing(self, s, o, st, app): st["help"] = ""
 
     def click(self, act, o, st, app):
-        o["todo"] = [a for i, a in enumerate(o["todo"]) if i != act[1]]
+        a = o["todo"][act[1]] if act[1] < len(o["todo"]) else None
+        if not a:
+            return False
+        if act[0] == "del":
+            self.quiet(a, st, app)
+            o["todo"] = [b for b in o["todo"] if b is not a]
+        elif act[0] == "later":
+            self.quiet(a, st, app)
+            self.later([a], SNOOZE, o, st, app)
+        elif a.get("top"):
+            a["top"] = False
+            o["todo"] = self.order(o["todo"])
+        else:
+            app.ask_priority(o, lambda: self.first(a, o, app))
         app.cfg.save()
         return True
+
+    def first(self, a, o, app):
+        if any(b is a for b in o["todo"]):
+            a["top"] = True
+            o["todo"] = self.order(o["todo"])
+            app.cfg.save()
+            app.refresh()
+
+    @staticmethod
+    def key(a): return f"{a['at']} {a['text']}"
+
+    def quiet(self, a, st, app):
+        """Chi ha gia' risposto non ha piu' bisogno della notifica, della voce e del microfono."""
+        if a["rung"]:
+            app.toasts.hide(self.key(a))
+        if a["rung"] and any(b is a for b in st.get("said") or ()):
+            st["said"] = None
+            app.voice.stop()
+            app.ear.stop()
+
+    def later(self, due, minutes, o, st, app):
+        """Rimanda i promemoria suonati. Vero se ce n'era ancora qualcuno."""
+        found = [a for a in o["todo"] if a["rung"] and any(b is a for b in due)]
+        for a in found:
+            app.toasts.hide(self.key(a))
+            a.update(rung=False, at=time.time() + 60 * minutes)
+        o["todo"] = self.order(o["todo"])
+        app.cfg.save()
+        app.refresh()
+        return bool(found)
 
     def tick(self, o, st, app):
         now = time.time()
         due = [a for a in o["todo"] if not a["rung"] and now >= a["at"]]
         for a in due:
             a["rung"] = True
-            app.notify(a["text"], 15000)
+            app.remind(self.key(a), a["text"], T("Rimanda di 10 minuti"), lambda a=a: (self.quiet(a, st, app), self.later([a], SNOOZE, o, st, app)))
         if due:
-            st["top"] = 0
+            st["show"] = True
             if o["sound"]:
                 core.play_chime()
+            loud = [a for a in due if a.get("top") and now - a["at"] < self.BACK]
+            if loud:
+                st["said"] = loud
+                app.later.go(lambda: time.sleep(2.6 if o["sound"] else .4), lambda _: self.read(loud, o, st, app))
         return bool(due)
+
+    def gone(self, st, app):
+        if st.get("said"):
+            st["said"] = None
+            app.voice.stop()
+            app.ear.stop()
+
+    def read(self, loud, o, st, app):
+        """La voce legge i promemoria; poi, se lo si e' permesso, il microfono ascolta per pochi secondi."""
+        if st.get("said") is not loud:
+            return
+
+        def ended(ok):
+            if ok and st.get("said") is loud and o["listen"]:
+                st["ear"] = time.monotonic()
+                app.ear.listen(later_phrases(i18n.lang()), heard)
+            elif st.get("said") is loud:
+                st["said"] = None
+            app.refresh()
+
+        def heard(minutes):
+            st["ear"] = -99
+            if st.get("said") is loud:
+                st["said"] = None
+                if minutes and self.later(loud, minutes, o, st, app):
+                    app.voice.say(T("Ok, promemoria rimandato"))
+                elif app.ear.error:
+                    st["till"] = time.monotonic() + 45
+                    st["help"] = "Non riesco ad ascoltarti. Controlla il microfono nelle impostazioni di Windows."
+            app.refresh()
+        app.voice.say(". ".join([T("Promemoria")] + [a["text"] for a in loud]), lambda ok: app.post(ended, ok))
 
     def frame(self, o, st, app):
         st["skip"] = (st.get("skip", 0) + 1) % 3
@@ -766,7 +975,7 @@ class Promemoria(Kind):
         todo = o["todo"]
         if ctx.preview and not todo:
             t = now.replace(hour=18, minute=0)
-            todo = [{"text": T("Chiamare il nonno alle 18"), "at": t.timestamp(), "rung": False}, {"text": T("Dentista venerdì alle 10"), "at": (t.replace(hour=10) + timedelta((3 - t.weekday()) % 7 + 1)).timestamp(), "rung": False}]
+            todo = [{"text": T("Chiamare il nonno alle 18"), "at": t.timestamp(), "rung": False, "top": True}, {"text": T("Dentista venerdì alle 10"), "at": (t.replace(hour=10) + timedelta((3 - t.weekday()) % 7 + 1)).timestamp(), "rung": False}]
         ring = any(a["rung"] for a in todo)
         glow = .5 + .5 * math.sin(time.monotonic() * 3.2)
         if ring:
@@ -781,16 +990,29 @@ class Promemoria(Kind):
             pill(p, x, y, ww, hh, "", QColor(255, 255, 255, 20), r=6)
             text(p, x + 12, y, ww - 24, hh, T(self.hint), 13, color=DIM)
         top, room = 42, h - 42 - 56
+        if time.monotonic() - st.get("ear", -99) < 11:  # si vede sempre quando il microfono e' acceso
+            q = QColor("#FF453A")
+            q.setAlpha(int(150 + 105 * glow))
+            p.setPen(Qt.NoPen)
+            p.setBrush(q)
+            p.drawEllipse(QPointF(23, 51), 5, 5)
+            text(p, 36, 41, w - 54, 20, T("Ti ascolto: di' «rimanda»"), 13, 600)
+            top, room = top + 26, room - 26
+        if time.monotonic() > st.get("till", math.inf):
+            st["help"] = ""
         words = st.get("help") or (T("Scrivi qui sotto cosa vuoi ricordare, con il giorno e l'ora.") if not todo else "")
         if words:
             rows = paragraph(13, 400, w - 36, T(words))
             for i, s in enumerate(rows):
                 text(p, 18, top + 19 * i, w - 36, 19, s, 13, color=QColor("#FFB3AB") if st.get("help") else DIM)
             top, room = top + 19 * len(rows) + 8, room - 19 * len(rows) - 8
-        blocks = [paragraph(14, 600 if a["rung"] else 400, w - 86, a["text"]) for a in todo]
-        tall = [18 * len(b) + 34 for b in blocks]
+        blocks = [paragraph(14, 600 if a["rung"] else 400, w - 118, a["text"]) for a in todo]
+        tall = [18 * len(b) + 34 + 34 * a["rung"] for a, b in zip(todo, blocks)]
         total = sum(tall) + 6 * max(0, len(tall) - 1)
         st["max"] = max(0, total - room)
+        if st.pop("show", False):  # chi suona si deve vedere, anche se sopra ci sono quelli con la priorita'
+            i = next((i for i, a in enumerate(todo) if a["rung"]), 0)
+            st["top"] = sum(tall[:i]) + 6 * i
         off = st["top"] = min(st.get("top", 0), st["max"])
         p.save()
         p.setClipRect(QRectF(0, top, w, room))
@@ -801,17 +1023,27 @@ class Promemoria(Kind):
                 q.setAlpha(int(60 + 60 * glow) if a["rung"] else 18)
                 pill(p, 14, y, w - 28, t, "", q, r=6)
                 for j, s in enumerate(b):
-                    text(p, 26, y + 7 + 18 * j, w - 84, 18, s, 14, 600 if a["rung"] else 400)
-                text(p, 26, y + t - 24, w - 84, 17, say_when(datetime.fromtimestamp(a["at"]), now), 12, 600, INK if a["rung"] else c)
+                    text(p, 26, y + 7 + 18 * j, w - 116, 18, s, 14, 600 if a["rung"] else 400)
+                text(p, 26, y + 9 + 18 * len(b), w - 116, 17, say_when(datetime.fromtimestamp(a["at"]), now), 12, 600, INK if a["rung"] else c)
+                mid = y + 9 + 9 * len(b) + 8
+                bell(p, w - 66, mid, a.get("top"))
                 if a["rung"]:  # spunta: fatto
                     p.setPen(QPen(INK, 2.4, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
                     p.setBrush(Qt.NoBrush)
-                    p.drawPolyline([QPointF(w - 39, y + t / 2), QPointF(w - 34, y + t / 2 + 5), QPointF(w - 25, y + t / 2 - 6)])
+                    p.drawPolyline([QPointF(w - 41, mid), QPointF(w - 36, mid + 5), QPointF(w - 27, mid - 6)])
+                    pill(p, 26, y + t - 35, w - 52, 26, T("Rimanda di 10 minuti"), QColor(255, 255, 255, 34), r=6)
                 else:
-                    cross(p, w - 32, y + t / 2, 4.2)
-                u, v = max(top, y), min(top + room, y + t)
-                if v > u and not ctx.preview:
-                    ctx.hit(w - 52, u, 38, v - u, "del", i)
+                    cross(p, w - 34, mid, 4.2)
+
+                def hit(x, y0, ww, hh, act):
+                    u, v = max(top, y0), min(top + room, y0 + hh)
+                    if v > u and not ctx.preview:
+                        ctx.hit(x, u, ww, v - u, act, i)
+                high = t - 38 if a["rung"] else t
+                hit(w - 82, y, 32, high, "bell")
+                hit(w - 50, y, 36, high, "del")
+                if a["rung"]:
+                    hit(26, y + t - 37, w - 52, 32, "later")
             y += t + 6
         p.restore()
         scrollbar(p, w - 8, top, room, room, total, off)

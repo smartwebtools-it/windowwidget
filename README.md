@@ -25,7 +25,7 @@ Le impostazioni restano sul PC, in `%APPDATA%\WindowWidget`. Il programma si col
 l'elenco e i widget del Widget Store su GitHub, il meteo e la ricerca delle città (il nome cercato e le coordinate vanno a [Open-Meteo](https://open-meteo.com)), i fatti di «Accadde oggi» da Wikipedia e il controllo degli aggiornamenti su GitHub.
 I widget dello Store si collegano solo se li scarichi e li metti sul desktop: Gmail e Pacchi in arrivo direttamente a Google (la password per le app resta sul PC, cifrata da Windows), Agenda al tuo calendario (anche il suo indirizzo resta cifrato sul PC), La tua squadra a ESPN, Ultime notizie al sito del giornale, Convertitore a frankfurter.dev, Finestra sul mondo alle webcam di enti pubblici, «Sta funzionando?» ai servizi che controlla.
 Stress e Occhi guardano solo la posizione del cursore, sul momento: non la salvano e non la mandano a nessuno.
-Note, promemoria, foto, musica e volumi non escono mai dal PC. Gli appunti copiati restano solo in memoria: spariscono chiudendo il programma.
+Note, promemoria, foto, musica e volumi non escono mai dal PC. Se lo attivi tu, dopo un promemoria in priorità il microfono ascolta per 8 secondi la parola «rimanda»: il riconoscimento avviene sul PC. Gli appunti copiati restano solo in memoria: spariscono chiudendo il programma.
 
 ## Creare l'exe
 Scheda **Actions**, poi **Crea WindowWidget.exe**, poi **Run workflow**. Il programma viene provato; con la casella «Pubblica» attiva, se tutto va bene, compare nelle Release.

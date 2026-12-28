@@ -1,13 +1,14 @@
 """Window Widget - configurazione, dati di sistema, meteo e funzioni di Windows."""
 import glob, hashlib, json, math, os, queue, shutil, struct, subprocess, sys, tempfile, threading, time, urllib.parse, urllib.request, uuid, wave
 from collections import deque
+from datetime import timedelta
 
 import psutil
 import i18n
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
 
 APP = "Window Widget"
-VERSION = "2.0.0"
+VERSION = "2.1.0"
 WIN = sys.platform == "win32"
 
 
@@ -384,16 +385,19 @@ class Voice:
     def __init__(self):
         self.todo, self.thread, self.error, self.used = queue.Queue(), None, "", ""
 
-    def say(self, s):
+    def say(self, s, then=None):
+        """then(vero o falso) arriva, da un altro filo, quando ha finito di parlare: vero se ha letto tutto."""
         if WIN:
             if not self.thread:
                 self.thread = threading.Thread(target=self.run, daemon=True)
                 self.thread.start()
-            self.todo.put((i18n.lang(), s))
+            self.todo.put((i18n.lang(), s, then))
+        elif then:
+            then(False)
 
     def stop(self):
         if self.thread:
-            self.todo.put(("", ""))
+            self.todo.put(("", "", None))
 
     def find(self, make, lang):
         """Prima le voci nuove di Windows, poi quelle classiche."""
@@ -410,25 +414,186 @@ class Voice:
         return None
 
     def run(self):
+        then = None
         try:
             import comtypes, comtypes.client
             comtypes.CoInitialize()
             make = comtypes.client.CreateObject
             v, known = make("SAPI.SpVoice", dynamic=True), {}
             while True:
-                lang, s = self.todo.get()
+                lang, s, then = self.todo.get()
                 if lang and lang not in known:
                     known[lang] = self.find(make, lang)
                 if lang and not known[lang]:
                     self.used = ""
+                    if then:
+                        then(False)
                     continue
                 if lang:
                     v.Voice = known[lang]
                     v.Rate = -2
                     self.used = known[lang].GetDescription()
-                v.Speak(s, 3)  # senza aspettare, e fermando la frase di prima
+                v.Speak(s, 19)  # senza aspettare, fermando la frase di prima, e leggendo il testo cosi' com'e'
+                if then:
+                    end = time.monotonic() + 90
+                    while not (done := v.WaitUntilDone(100)) and self.todo.empty() and time.monotonic() < end:
+                        pass
+                    then(bool(done))
+                    then = None
         except Exception as e:
             self.error, self.thread = repr(e), None
+            if then:
+                then(False)
+
+
+class Ear:
+    """Il microfono, solo quando serve: riconosce una frase tra quelle date, sul PC, e poi si spegne."""
+    TAGS = {"it": "it-IT", "en": "en-US", "fr": "fr-FR", "es": "es-ES", "de": "de-DE"}
+
+    def __init__(self, post):
+        self.post, self.now, self.error, self.heard, self.ready = post, None, "", "", ""
+
+    def stop(self):
+        self.now = None
+
+    def listen(self, phrases, back, seconds=8):
+        """back(valore della frase, o None) nel filo della finestra."""
+        me, lang = object(), i18n.lang()
+        self.now = me
+        self.error = self.heard = ""
+
+        def run():
+            res = None
+            try:
+                import asyncio
+                from winrt.runtime import ApartmentType, init_apartment
+                init_apartment(ApartmentType.MULTI_THREADED)
+                res = asyncio.run(self.hear(phrases, seconds, me, lang))
+            except Exception as e:
+                self.error = repr(e)
+            self.post(lambda r: back(r if self.now is me else None), res)
+        threading.Thread(target=run, daemon=True).start()
+
+    async def hear(self, phrases, seconds, me, lang):
+        import asyncio
+        from winrt.windows.globalization import Language
+        from winrt.windows.media.speechrecognition import SpeechRecognitionListConstraint, SpeechRecognizer
+        tags = [x.language_tag for x in SpeechRecognizer.supported_grammar_languages]
+        tag = next((x for x in tags if x.lower() == self.TAGS[lang].lower()), None) or next((x for x in tags if x.lower().startswith(lang)), None)
+        if not tag:
+            raise LookupError(f"nessun riconoscimento per {lang}: {tags}")
+        end = time.monotonic() + seconds
+        with SpeechRecognizer(Language(tag)) as r:
+            r.constraints.append(SpeechRecognitionListConstraint(list(phrases)))
+            got = await r.compile_constraints_async()
+            if int(got.status):
+                raise RuntimeError(f"frasi non accettate: {int(got.status)}")
+            r.timeouts.initial_silence_timeout = timedelta(seconds=seconds)
+            r.timeouts.end_silence_timeout = timedelta(seconds=.6)
+            self.ready = tag
+            while self.now is me and time.monotonic() < end:
+                task = asyncio.ensure_future(r.recognize_async())
+                while not task.done() and self.now is me and time.monotonic() < end:
+                    await asyncio.wait([task], timeout=.2)
+                if not task.done():  # tempo finito, o si e' gia' risposto con il mouse
+                    try:
+                        await r.stop_recognition_async()
+                    except OSError:
+                        pass
+                    await asyncio.wait([task], timeout=2)
+                if not task.done() or task.cancelled():
+                    return None
+                x = task.result()
+                if int(x.status) == 0 and x.text:
+                    self.heard = f"{x.text} ({int(x.confidence)})"
+                    value = next((v for k, v in phrases.items() if k.lower() == x.text.lower().strip(" .")), None)
+                    if value and int(x.confidence) <= 1:  # sicuro o quasi
+                        return value
+                await asyncio.sleep(.05)
+        return None
+
+
+APP_ID = "SmartWebTools.WindowWidget"
+APP_KEY = r"Software\Classes\AppUserModelId" + "\\" + APP_ID
+
+
+class Toasts:
+    """Le notifiche di Windows con un pulsante: restano finche' non si risponde. Se non si puo', fail() e se ne occupa l'icona."""
+
+    def __init__(self, icon):
+        self.icon, self.todo, self.live, self.thread, self.error, self.shown = icon, queue.Queue(), {}, None, "", 0
+
+    def show(self, key, words, button, act, fail):
+        if not WIN:
+            return fail()
+        if not self.thread:
+            self.thread = threading.Thread(target=self.run, daemon=True)
+            self.thread.start()
+        self.todo.put((key, words, button, act, fail))
+
+    def hide(self, key):
+        if self.thread:
+            self.todo.put((key,))
+
+    def run(self):
+        """Sempre lo stesso filo: finche' e' vivo, i pulsanti delle notifiche rispondono."""
+        fail = None
+        try:
+            import winreg
+            from winrt.runtime import ApartmentType, init_apartment
+            from winrt.windows.ui.notifications import ToastNotificationManager
+            init_apartment(ApartmentType.MULTI_THREADED)
+            with winreg.CreateKey(winreg.HKEY_CURRENT_USER, APP_KEY) as k:
+                winreg.SetValueEx(k, "DisplayName", 0, winreg.REG_SZ, APP)
+                winreg.SetValueEx(k, "IconUri", 0, winreg.REG_SZ, self.icon)
+            sender = ToastNotificationManager.create_toast_notifier(APP_ID)
+        except Exception as e:
+            self.error, sender = repr(e), None
+        while True:
+            key, *rest = self.todo.get()
+            try:
+                if not rest:
+                    t = self.live.pop(key, None)
+                    if t:
+                        sender.hide(t)
+                    continue
+                words, button, act, fail = rest
+                if not sender or int(sender.setting):
+                    raise RuntimeError(self.error or f"notifiche spente: {int(sender.setting)}")
+                t = self.make(words, button, act, fail)
+                sender.show(t)
+                self.live[key] = t
+                self.shown += 1
+            except Exception as e:
+                self.error = repr(e)
+                if rest:
+                    fail()
+
+    def make(self, words, button, act, fail):
+        from xml.sax.saxutils import escape, quoteattr
+        from winrt.windows.data.xml.dom import XmlDocument
+        from winrt.windows.ui.notifications import ToastActivatedEventArgs, ToastNotification
+        words = "".join(c for c in words if c >= " ")
+        d = XmlDocument()
+        d.load_xml('<toast scenario="reminder"><visual><binding template="ToastGeneric">'
+                   f'<text>{escape(i18n.T("Promemoria"))}</text><text>{escape(words)}</text></binding></visual><audio silent="true"/><actions>'
+                   f'<action content={quoteattr(button)} arguments="later" activationType="foreground"/>'
+                   '<action content="" arguments="dismiss" activationType="system"/></actions></toast>')
+        t = ToastNotification(d)
+
+        def pressed(_, e):
+            try:
+                if e.as_(ToastActivatedEventArgs).arguments == "later":
+                    act()
+            except Exception as x:
+                self.error = repr(x)
+
+        def refused(_, e):
+            self.error = f"notifica rifiutata: {e.error_code}"
+            fail()
+        t.add_activated(pressed)
+        t.add_failed(refused)
+        return t
 
 
 def weather_kind(code):
@@ -625,6 +790,10 @@ def remove_all(cfg):
     import winreg
     try:
         winreg.DeleteKey(winreg.HKEY_CURRENT_USER, APPS)
+    except OSError:
+        pass
+    try:
+        winreg.DeleteKey(winreg.HKEY_CURRENT_USER, APP_KEY)
     except OSError:
         pass
     try:

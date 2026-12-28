@@ -4,7 +4,7 @@ import os, sys, tempfile, threading, time
 from PySide6.QtCore import QEvent, QFileInfo, QMimeData, QObject, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QAction, QActionGroup, QColor, QDesktopServices, QIcon, QImage, QLinearGradient, QPainter, QPen, QPixmap
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
-from PySide6.QtWidgets import (QAbstractButton, QApplication, QButtonGroup, QColorDialog, QDialog, QFileDialog, QFileIconProvider, QFrame, QGridLayout,
+from PySide6.QtWidgets import (QAbstractButton, QApplication, QButtonGroup, QCheckBox, QColorDialog, QDialog, QFileDialog, QFileIconProvider, QFrame, QGridLayout,
                                QHBoxLayout, QLabel, QLayout, QLineEdit, QListWidget, QListWidgetItem, QMenu, QProgressBar, QPushButton, QScrollArea, QSlider,
                                QSpinBox, QStackedWidget, QSystemTrayIcon, QVBoxLayout, QWidget)
 
@@ -31,7 +31,7 @@ QPushButton:hover { background: #383D48; }
 QPushButton:pressed { background: #262A32; }
 QPushButton:focus { border: 2px solid #9CC4FF; padding: 7px 14px; }
 QPushButton#seg:focus { padding: 5px 12px; }
-QPushButton#nav:focus { padding: 7px 12px; }
+QPushButton#nav:focus { border: none; border-bottom: 3px solid #9CC4FF; padding: 9px 4px 6px 4px; }
 QPushButton#result:focus { padding: 8px 12px; }
 QPushButton#blue { background: #2F7DF6; font-weight: 600; }
 QPushButton#blue:hover { background: #4A8FF8; }
@@ -41,9 +41,9 @@ QPushButton#red { background: #C42B37; font-weight: 600; }
 QPushButton#red:hover { background: #D83A46; }
 QPushButton#flat { background: transparent; color: #C9CED8; }
 QPushButton#flat:hover { background: #2A2E36; }
-QPushButton#nav { background: transparent; color: #A9AFBA; padding: 9px 14px; }
-QPushButton#nav:hover { background: #23272E; color: #FFFFFF; }
-QPushButton#nav:checked { background: #2A2F39; color: #FFFFFF; font-weight: 600; }
+QPushButton#nav { background: transparent; color: #A9AFBA; padding: 9px 4px 6px 4px; margin: 0 8px; border-radius: 0; border-bottom: 3px solid transparent; }
+QPushButton#nav:hover { color: #FFFFFF; }
+QPushButton#nav:checked { color: #6AA9FF; font-weight: 600; border-bottom: 3px solid #2F7DF6; }
 QPushButton#seg { background: #2A2E36; color: #C9CED8; padding: 7px 14px; }
 QPushButton#seg:checked { background: #2F7DF6; color: #FFFFFF; font-weight: 600; }
 QPushButton#result { background: #24282F; text-align: left; padding: 10px 14px; }
@@ -1128,6 +1128,50 @@ class UninstallDialog(Dialog):
         self.ok.setObjectName("red")
 
 
+class RemoveAllDialog(Dialog):
+    """Tre scelte: solo dal desktop, anche quelli scaricati dallo store, o niente. choice dice quale."""
+
+    def __init__(self):
+        super().__init__(T("Eliminare tutti i widget?"), 480)
+        self.choice = ""
+        self.v.addWidget(label(T("I widget spariscono dal desktop, con le loro note, i promemoria e le impostazioni."), "lead", True))
+        self.v.addWidget(label(T("«Rimuovi widget scaricati» elimina dal PC anche quelli presi dal Widget Store: per riaverli dovrai scaricarli di nuovo."), "dim", True))
+        box = QVBoxLayout()
+        box.setSpacing(8)
+        for name, kind, choice in (("Rimuovi solo dal desktop", "red", "desktop"), ("Rimuovi widget scaricati", "red", "store"), ("Annulla", "", "")):
+            b = button(T(name), kind, lambda c=choice: self.pick(c))
+            b.setAutoDefault(False)
+            box.addWidget(b)
+        self.v.addLayout(box)
+        QTimer.singleShot(0, b, b.setFocus)  # Invio premuto per sbaglio non elimina niente
+
+    def pick(self, choice):
+        self.choice = choice
+        self.accept() if choice else self.reject()
+
+
+class PriorityDialog(Dialog):
+    """Spiega cosa fa la priorita' di un promemoria. Con «Non mostrare più» la prossima volta si attiva subito."""
+
+    def __init__(self, listen):
+        super().__init__(T("Metti in priorità"), 500)
+        self.v.addWidget(label(T("Al giorno e all'ora esatti, oltre alla notifica, una voce legge ad alta voce il testo del promemoria. I promemoria in priorità stanno sempre in cima."), "lead", True))
+        row = QHBoxLayout()
+        words = QVBoxLayout()
+        words.setSpacing(2)
+        words.addWidget(label(T("Rimanda a voce"), "h3"))
+        words.addWidget(label(T("Dopo la lettura puoi dire «rimanda» o «rimanda di 15 minuti». Il microfono ascolta solo per 8 secondi e la tua voce non esce dal PC."), "dim", True))
+        row.addLayout(words, 1)
+        self.listen = Switch(listen, lambda _: None, T("Rimanda a voce"))
+        row.addWidget(self.listen)
+        self.v.addLayout(row)
+        self.never = QCheckBox(T("Non mostrare più"))
+        self.never.setStyleSheet("QCheckBox { spacing: 10px; } QCheckBox::indicator { width: 18px; height: 18px; border-radius: 4px; border: 2px solid #6B7280; background: transparent; } "
+                                 "QCheckBox::indicator:checked { background: #2F7DF6; border: 2px solid #9CC4FF; }")
+        self.v.addWidget(self.never)
+        self.buttons(T("Attiva"), self.accept)
+
+
 class InstallDialog(Dialog):
     """Compare aprendo il file scaricato: copia il programma al suo posto, lo apre e lo fa partire con Windows."""
     done = Signal(str)
@@ -1348,16 +1392,16 @@ class Main(QWidget):
         v = QVBoxLayout(w)
         v.setContentsMargins(0, 0, 0, 0)
         top = self.bar()
-        top.addSpacing(18)
+        top.addStretch()
         g = QButtonGroup(w)
-        for p, s in (("gallery", "Widget salvati"), ("store", "Widget Store"), ("mine", "Sul desktop"), ("settings", "Impostazioni")):
+        for p, s in (("gallery", "Libreria"), ("store", "Widget Store"), ("mine", "Sul desktop"), ("settings", "Impostazioni")):
             b = button(T(s), "nav")
             b.setCheckable(True)
             b.setChecked(p == self.page)
             b.clicked.connect(lambda _=False, p=p: self.go(p))
             g.addButton(b)
             top.addWidget(b)
-        top.addStretch()
+        top.addSpacing(8)
         top.addWidget(LangButton(self.app))
         v.addLayout(top)
         u = self.app.updater
@@ -1575,6 +1619,7 @@ class Main(QWidget):
                 ("Aggiornamenti automatici", "A ogni accensione del PC Window Widget e i widget dello Store si aggiornano da soli.",
                  Switch(d["auto_update"], self.app.set_auto_update, T("Aggiornamenti automatici"))),
                 ("Schermata di benvenuto", "Rivedi la spiegazione iniziale.", button(T("Apri"), "", self.app.show_welcome)),
+                ("Elimina tutti i widget", "Scegli se toglierli solo dal desktop o eliminare anche quelli scaricati.", button(T("Elimina"), "", self.app.remove_all)),
                 ("Disinstalla Window Widget", "Toglie il programma e tutto quello che ha salvato.", button(T("Disinstalla"), "", self.app.uninstall))):
             f = QFrame(objectName="card")
             h = QHBoxLayout(f)
@@ -1628,6 +1673,8 @@ class App:
         self.sources = {"media": Media(), "mixer": Mixer(), "disks": Disks(), "devices": Devices(), "clips": Clips(), "today": Today()}
         self.apps, self.app_icons = None, {}
         self.later, self.voice = Later(), core.Voice()
+        self.ear = core.Ear(self.post)
+        self.toasts = core.Toasts(os.path.join(os.path.dirname(cfg.path), "icona.png"))
         self.anim = QTimer(interval=33)  # solo per i widget che si muovono, e solo finche' ce n'e' uno
         self.anim.timeout.connect(self.frame)
         self.store = store.Store(os.path.join(os.path.dirname(cfg.path), "store"))
@@ -1746,6 +1793,22 @@ class App:
         self.store.drop(i)
         self.rebuild()
 
+    def remove_all(self):
+        d = RemoveAllDialog()
+        d.setWindowModality(Qt.ApplicationModal)
+        QTimer.singleShot(0, d.activateWindow)
+        d.exec()
+        if not d.choice:
+            return
+        self.cfg.data["waiting"] = []
+        for c in list(self.cfg.data["widgets"]):
+            self.remove(c["id"])
+        if d.choice == "store":
+            for i in self.store.downloaded():
+                self.drop_kind(i)
+        self.cfg.save()
+        self.rebuild()
+
     def uninstall(self, sure=False):
         if not sure:
             d = UninstallDialog()
@@ -1787,6 +1850,37 @@ class App:
                     self.store.get(a)
 
     def notify(self, s, ms=8000): self.tray.showMessage(APP, s, app_icon(), ms)
+
+    def post(self, back, res):
+        """Porta un risultato da un altro filo a quello della finestra."""
+        try:
+            self.later.done.emit(back, res)
+        except RuntimeError:  # programma in chiusura
+            pass
+
+    def remind(self, key, words, button, later):
+        """La notifica con il pulsante; se Windows non la mostra, quella semplice vicino all'orologio."""
+        if WIN and not os.path.isfile(self.toasts.icon):
+            logo(96).save(self.toasts.icon)
+        self.toasts.show(key, words, button, lambda: self.post(lambda _: later(), None), lambda: self.post(lambda _: self.notify(words, 15000), None))
+
+    def ask_priority(self, o, yes):
+        """Dopo il clic in corso, l'avviso che spiega la priorita'; yes() quando si preme Attiva."""
+        if "priorita" in self.cfg.data["seen"]:
+            return QTimer.singleShot(0, yes)
+
+        def ask():
+            d = PriorityDialog(o["listen"] or not self.cfg.data.get("asked_ear"))
+            d.setWindowModality(Qt.ApplicationModal)
+            QTimer.singleShot(0, d.activateWindow)
+            if d.exec() != QDialog.Accepted:
+                return
+            o["listen"] = d.listen.isChecked()
+            self.cfg.data["asked_ear"] = True
+            if d.never.isChecked():
+                self.cfg.data["seen"] = self.cfg.data["seen"] + ["priorita"]
+            yes()
+        QTimer.singleShot(0, ask)
 
     def all_opacity(self, v):
         for c in self.cfg.data["widgets"]:
@@ -1926,6 +2020,7 @@ class App:
     def quit(self):
         self.stop_sound()
         self.voice.stop()
+        self.ear.stop()
         self.anim.stop()
         for s in self.sources.values():
             s.want(False)
@@ -2156,6 +2251,7 @@ def selftest(qt, out):
     log.append(f"caricati dallo store={sorted(app.store.have)} errore={getattr(app, 'store_error', '')}")
 
     wrong = lost = None
+    spoken, extra_later = [], sys.modules["extra"].later_phrases
 
     def step1():
         app.main.grab().save(f"{out}/1-benvenuto.png")
@@ -2171,7 +2267,7 @@ def selftest(qt, out):
                 o.update({"meteo": {"city": CITY, "uv": True, "feels": True}, "foto": {"folder": photos}, "dischi": {"used": True},
                           "note": {"notes": ["Comprare il latte"]}, "cartella": {"dir": photos}, "sole": {"city": CITY},
                           "fusi": {"zones": [{"name": "New York", "tz": "America/New_York"}, {"name": "Tokyo", "tz": "Asia/Tokyo"}]},
-                          "promemoria": {"todo": [{"text": "Prova alle 18", "at": time.time() + 3, "rung": False}]},
+                          "promemoria": {"listen": True, "todo": [{"text": f"Prova alle 18 {z}", "at": time.time() + 3, "rung": False, "top": True}]},
                           "squadra": {"team": {"id": "3263", "name": "Genoa", "league": "ita.1"}}, "agenda": {"secret": store.seal(HOLIDAYS) if WIN else "x"},
                           "app": {"apps": [{"id": a["id"], "name": a["name"]} for a in app.all_apps()[:{"s": 6, "m": 14, "l": 30}.get(z, 0)]]}}.get(k.id, {}))
                 x, y = app.free_spot(*k.size(o))
@@ -2235,8 +2331,11 @@ def selftest(qt, out):
         for l in ("it", "en"):
             i18n.set_lang(l)
             app.voice.say(T("Inspira"))
+        app.ear.listen(extra_later("en"), lambda v: spoken.append(v), 12)  # la voce finta esce dalle casse finte: il microfono finto la puo' sentire
+        QTimer.singleShot(2500, lambda: (i18n.set_lang("en"), app.voice.say("snooze for fifteen minutes"), i18n.set_lang(cfg.data["lang"])))
         i18n.set_lang(cfg.data["lang"])
-        log.append(f"promemoria suonato={[a['rung'] for c in cfg.data['widgets'] if c['kind'] == 'promemoria' for a in c['opts']['todo']]}")
+        todo = [a for c in cfg.data["widgets"] if c["kind"] == "promemoria" for a in c["opts"]["todo"]]
+        log.append(f"promemoria: notifiche mostrate={app.toasts.shown} errore={app.toasts.error!r} suonati={[a['rung'] for a in todo]} rimandati dal pulsante={[a['at'] > time.time() + 400 for a in todo]}")
         apps = app.all_apps()
         log.append(f"app trovate={len(apps)} con icona={sum(bool(app.app_icon(a)) for a in apps[:40])} su {len(apps[:40])}: {[a['name'] for a in apps[:12]]}")
         calc = next((a for a in apps if "calc" in a["id"].lower() or "notepad" in a["id"].lower() or "paint" in a["name"].lower()), None)
@@ -2251,7 +2350,7 @@ def selftest(qt, out):
             u = ctypes.windll.user32
             for key, up in ((0x5B, 0), (0x44, 0), (0x44, 2), (0x5B, 2)):
                 u.keybd_event(key, 0, up, 0)
-        QTimer.singleShot(3000, step3)
+        QTimer.singleShot(12000, step3)
 
     def resize_all():
         wrong = []
@@ -2286,6 +2385,7 @@ def selftest(qt, out):
         log.append(f"cambio dimensione: errori={wrong}")
         log.append(f"errori dei widget={getattr(app, 'store_error', '')!r}")
         log.append(f"voce: usata={app.voice.used!r} errore={app.voice.error!r}")
+        log.append(f"microfono: pronto={app.ear.ready!r} sentito={app.ear.heard!r} minuti={spoken} errore={app.ear.error!r}")
         if WIN:  # si fanno sparire i widget in tre modi, come quando si stacca il monitor
             import ctypes
             from ctypes import wintypes
@@ -2350,7 +2450,7 @@ def selftest(qt, out):
 def main():
     if WIN:
         import ctypes
-        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("SmartWebTools.WindowWidget")
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(core.APP_ID)
     if "--swaptest" in sys.argv:  # prova dell'aggiornamento: il programma aperto si sostituisce e si riavvia
         new, out = sys.argv[sys.argv.index("--swaptest") + 1:][:2]
         core.swap_exe(new, sys.executable)
